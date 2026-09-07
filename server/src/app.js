@@ -27,7 +27,13 @@ app.use(helmet());
 // of known origins rather than a single origin. The httpOnly refresh-token cookie
 // itself needs no per-app split: it belongs to this backend's own origin and rides
 // along on any of these origins' credentialed requests once CORS allows them.
-const allowedOrigins = [env.customerUrl, env.sellerUrl, env.adminUrl];
+// Trailing slashes stripped on both sides — a browser's Origin header never has
+// one, but it's an easy typo to paste into Render's env vars (the same value with
+// a trailing slash is correct for the frontends' own VITE_CUSTOMER_URL etc., so
+// it's a natural copy-paste mistake here), and that mismatch would otherwise fail
+// silently (CORS block, no error message pointing at the cause).
+const stripTrailingSlash = (url) => url.replace(/\/+$/, '');
+const allowedOrigins = [env.customerUrl, env.sellerUrl, env.adminUrl].map(stripTrailingSlash);
 app.use(
   cors({
     origin: (origin, callback) => {
@@ -36,7 +42,7 @@ app.use(
       // A disallowed origin gets `false`, not a thrown error — that just omits the
       // Access-Control-Allow-Origin header (so a real browser still can't read the
       // response) without turning every scan/probe into a noisy 500.
-      callback(null, !origin || allowedOrigins.includes(origin));
+      callback(null, !origin || allowedOrigins.includes(stripTrailingSlash(origin)));
     },
     credentials: true,
   })
