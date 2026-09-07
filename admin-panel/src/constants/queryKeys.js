@@ -1,0 +1,16 @@
+export const queryKeys = {
+  categoryOptions: ['categoryOptions'],
+  brandOptions: ['brandOptions'],
+  adminDashboard: (params) => ['admin', 'dashboard', params],
+  adminUsers: (params) => ['admin', 'users', params],
+  adminSellers: (params) => ['admin', 'sellers', params],
+  adminSellerApplications: (params) => ['admin', 'sellerApplications', params],
+  adminInventory: (params) => ['admin', 'inventory', params],
+  adminOrders: (params) => ['admin', 'orders', params],
+  adminOrder: (id) => ['admin', 'order', id],
+  adminCategories: ['admin', 'categories'],
+  adminBrands: ['admin', 'brands'],
+  adminProducts: (params) => ['admin', 'products', params],
+  adminProduct: (id) => ['admin', 'product', id],
+  adminReviews: (params) => ['admin', 'reviews', params],
+};

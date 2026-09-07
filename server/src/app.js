@@ -1,0 +1,64 @@
+const express = require('express');
+const cors = require('cors');
+const helmet = require('helmet');
+const cookieParser = require('cookie-parser');
+const morgan = require('morgan');
+
+const env = require('./config/env');
+const routesV1 = require('./routes');
+const { notFound, errorHandler } = require('./middleware/error.middleware');
+const { generalLimiter } = require('./middleware/rateLimiter.middleware');
+const sanitizeRequest = require('./middleware/sanitize.middleware');
+
+const app = express();
+
+// Render (and most single-hop PaaS platforms) put exactly one reverse proxy in
+// front of this app, which sets X-Forwarded-For/X-Forwarded-Proto. Without this,
+// express-rate-limit v8 throws a validation error the moment it sees an
+// X-Forwarded-For header on a request (ERR_ERL_UNEXPECTED_X_FORWARDED_FOR — a
+// safeguard against trivially spoofing your way around rate limits), and
+// req.secure / the `secure` cookie flag can't correctly detect HTTPS behind the
+// proxy either. Harmless in local dev, where no such header is ever present.
+app.set('trust proxy', 1);
+
+app.use(helmet());
+
+// Three separate frontend apps (customer/seller/admin), one backend — an allowlist
+// of known origins rather than a single origin. The httpOnly refresh-token cookie
+// itself needs no per-app split: it belongs to this backend's own origin and rides
+// along on any of these origins' credentialed requests once CORS allows them.
+const allowedOrigins = [env.customerUrl, env.sellerUrl, env.adminUrl];
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      // No Origin header (e.g. curl, server-to-server, same-origin) is allowed
+      // through — CORS only ever restricts browser cross-origin requests anyway.
+      // A disallowed origin gets `false`, not a thrown error — that just omits the
+      // Access-Control-Allow-Origin header (so a real browser still can't read the
+      // response) without turning every scan/probe into a noisy 500.
+      callback(null, !origin || allowedOrigins.includes(origin));
+    },
+    credentials: true,
+  })
+);
+app.use(express.json({ limit: '10kb' }));
+app.use(express.urlencoded({ extended: true, limit: '10kb' }));
+app.use(cookieParser());
+app.use(sanitizeRequest);
+
+if (env.nodeEnv !== 'production') {
+  app.use(morgan('dev'));
+}
+
+app.use('/api', generalLimiter);
+
+app.get('/health', (req, res) => {
+  res.status(200).json({ success: true, message: 'Miyora Lifestyle API is running' });
+});
+
+app.use('/api/v1', routesV1);
+
+app.use(notFound);
+app.use(errorHandler);
+
+module.exports = app;

@@ -1,0 +1,17 @@
+export const queryKeys = {
+  categories: (params) => ['categories', params],
+  category: (idOrSlug) => ['category', idOrSlug],
+  brands: (params) => ['brands', params],
+  brand: (idOrSlug) => ['brand', idOrSlug],
+  products: (params) => ['products', params],
+  product: (idOrSlug) => ['product', idOrSlug],
+  me: ['auth', 'me'],
+  cart: ['cart'],
+  wishlist: ['wishlist'],
+  addresses: ['addresses'],
+  orders: (params) => ['orders', params],
+  order: (id) => ['order', id],
+  productReviews: (productId, params) => ['productReviews', productId, params],
+  reviewEligibility: (productId) => ['reviewEligibility', productId],
+  myReviews: (params) => ['myReviews', params],
+};

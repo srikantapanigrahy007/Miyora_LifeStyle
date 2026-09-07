@@ -1,0 +1,3 @@
+const REPORT_REASONS = ['SPAM', 'OFFENSIVE', 'FAKE', 'INAPPROPRIATE', 'OTHER'];
+
+module.exports = { REPORT_REASONS };
