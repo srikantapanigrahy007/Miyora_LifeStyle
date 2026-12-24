@@ -1,5 +1,5 @@
 const express = require('express');
-const { protect, authorize } = require('../middleware/auth.middleware');
+const { protect, authorize, optionalAuth } = require('../middleware/auth.middleware');
 const validate = require('../middleware/validate.middleware');
 const validateObjectIdParam = require('../middleware/validateObjectId.middleware');
 const { aiLimiter } = require('../middleware/rateLimiter.middleware');
@@ -17,6 +17,12 @@ router.post(
   aiController.generateProductDescription
 );
 router.get('/review-summary/:productId', validateObjectIdParam('productId'), aiController.getReviewSummary);
-router.post('/assistant', aiLimiter, validate(shoppingAssistantSchema), aiController.askShoppingAssistant);
+router.post(
+  '/assistant',
+  aiLimiter,
+  optionalAuth,
+  validate(shoppingAssistantSchema),
+  aiController.askShoppingAssistant
+);
 
 module.exports = router;

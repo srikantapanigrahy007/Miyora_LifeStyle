@@ -3,6 +3,7 @@ const Product = require('../models/Product');
 const Category = require('../models/Category');
 const Brand = require('../models/Brand');
 const Review = require('../models/Review');
+const Order = require('../models/Order');
 const ApiError = require('../utils/ApiError');
 const logger = require('../utils/logger');
 const { generateJson } = require('./gemini.service');
@@ -16,6 +17,7 @@ const MIN_REVIEWS_FOR_SUMMARY = 3;
 const MAX_REVIEWS_IN_PROMPT = 40;
 const MAX_ASSISTANT_PRODUCTS = 12;
 const MAX_PRODUCTS_PER_NAME_WORD = 3;
+const MAX_ASSISTANT_ORDERS = 3;
 
 const STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'that', 'this', 'are', 'you', 'have', 'any', 'can', 'show', 'need', 'want',
@@ -261,7 +263,61 @@ function toProductLink(product) {
   };
 }
 
-async function askShoppingAssistant(question) {
+const ORDER_NUMBER_PATTERN = /\bMYR-?([A-Z0-9]{6,})\b/i;
+const ORDER_QUESTION_PATTERNS = [
+  /\bmy\s+(?:(?:most|last|latest|recent|previous|past|current|pending|first|\d+)\s+)*orders?\b(?!\s+of\b)/i,
+  /\bmy\s+(?:package|parcel|shipment|refund)\b/i,
+  /\btrack(?:ing)?\s+(?:(?:the|an?)\s+)?(?:orders?|package|parcel|shipment)\b/i,
+  /\border\s+(?:status|tracking|history)\b/i,
+  /\b(?:status\s+of|where\s+is|where's)\s+(?:the\s+)?order\b/i,
+];
+
+function isOrderQuestion(question) {
+  return ORDER_NUMBER_PATTERN.test(question) || ORDER_QUESTION_PATTERNS.some((pattern) => pattern.test(question));
+}
+
+function toOrderCard(order) {
+  const card = {
+    _id: order._id,
+    orderNumber: order.orderNumber,
+    date: order.createdAt,
+    items: order.items.map((item) => item.productName),
+    totalAmount: order.totalAmount,
+    orderStatus: order.orderStatus,
+    paymentStatus: order.paymentStatus,
+  };
+  if (order.returnStatus && order.returnStatus !== 'NONE') card.returnStatus = order.returnStatus;
+  if (order.refundStatus && order.refundStatus !== 'NONE') card.refundStatus = order.refundStatus;
+  return card;
+}
+
+async function answerOrderQuestion(question, user, hasAuthHeader) {
+  if (!user) {
+    if (hasAuthHeader) throw new ApiError(401, 'Invalid or expired token');
+    return { answer: 'Please log in to see your orders, then ask me again.', products: [], orders: [] };
+  }
+
+  const match = question.match(ORDER_NUMBER_PATTERN);
+  if (match) {
+    const orderNumber = `MYR-${match[1].toUpperCase()}`;
+    const order = await Order.findOne({ user: user._id, orderNumber });
+    if (!order) {
+      return { answer: `I couldn't find order ${orderNumber} in your account.`, products: [], orders: [] };
+    }
+    return { answer: 'Here is your order:', products: [], orders: [toOrderCard(order)] };
+  }
+
+  const orders = await Order.find({ user: user._id }).sort({ createdAt: -1 }).limit(MAX_ASSISTANT_ORDERS);
+  if (orders.length === 0) {
+    return { answer: "You haven't placed any orders yet.", products: [], orders: [] };
+  }
+  const answer = orders.length === 1 ? 'Here is your latest order:' : 'Here are your latest orders:';
+  return { answer, products: [], orders: orders.map(toOrderCard) };
+}
+
+async function askShoppingAssistant(question, user, hasAuthHeader) {
+  if (isOrderQuestion(question)) return answerOrderQuestion(question, user, hasAuthHeader);
+
   const products = await findProductsForQuestion(question);
   if (products.length === 0) {
     return {

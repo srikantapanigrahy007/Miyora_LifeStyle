@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useMutation } from '@tanstack/react-query';
 import { MessageCircle, X, Send } from 'lucide-react';
 import { askShoppingAssistant } from '../../services/ai.service';
+import { useAuthStore } from '../../store/authStore';
 import { formatCurrency } from '../../utils/formatCurrency';
 
 const WELCOME = {
@@ -11,8 +12,38 @@ const WELCOME = {
   products: [],
 };
 
+const formatStatus = (status) => status.replaceAll('_', ' ').toLowerCase();
+
+function OrderCard({ order, onClick }) {
+  return (
+    <Link
+      to={`/orders/${order._id}`}
+      onClick={onClick}
+      className="rounded-lg bg-white px-2 py-1.5 text-xs text-ink hover:text-brand-600"
+    >
+      <span className="flex items-center justify-between gap-2 font-semibold">
+        <span>{order.orderNumber}</span>
+        <span className="shrink-0">{formatCurrency(order.totalAmount)}</span>
+      </span>
+      <span className="block text-ink-soft">
+        {new Date(order.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+      </span>
+      <span className="line-clamp-2">{order.items.join(', ')}</span>
+      <span className="block">Order: {formatStatus(order.orderStatus)}</span>
+      <span className="block">Payment: {formatStatus(order.paymentStatus)}</span>
+      {order.returnStatus && <span className="block">Return: {formatStatus(order.returnStatus)}</span>}
+      {order.refundStatus && <span className="block">Refund: {formatStatus(order.refundStatus)}</span>}
+    </Link>
+  );
+}
+
 export default function ShoppingAssistant() {
   const [open, setOpen] = useState(false);
+  const userId = useAuthStore((s) => s.user?.id || 'guest');
+  return <AssistantChat key={userId} open={open} setOpen={setOpen} />;
+}
+
+function AssistantChat({ open, setOpen }) {
   const [question, setQuestion] = useState('');
   const [messages, setMessages] = useState([WELCOME]);
   const ask = useMutation({ mutationFn: askShoppingAssistant });
@@ -26,7 +57,10 @@ export default function ShoppingAssistant() {
     setQuestion('');
     ask.mutate(text, {
       onSuccess: (data) =>
-        setMessages((prev) => [...prev, { role: 'assistant', text: data.answer, products: data.products || [] }]),
+        setMessages((prev) => [
+          ...prev,
+          { role: 'assistant', text: data.answer, products: data.products || [], orders: data.orders || [] },
+        ]),
       onError: (err) =>
         setMessages((prev) => [
           ...prev,
@@ -81,6 +115,13 @@ export default function ShoppingAssistant() {
                           <span className="line-clamp-2">{product.name}</span>
                           <span className="shrink-0 font-semibold">{formatCurrency(product.price)}</span>
                         </Link>
+                      ))}
+                    </div>
+                  )}
+                  {message.orders?.length > 0 && (
+                    <div className="mt-2 flex flex-col gap-1.5">
+                      {message.orders.map((order) => (
+                        <OrderCard key={order._id} order={order} onClick={() => setOpen(false)} />
                       ))}
                     </div>
                   )}

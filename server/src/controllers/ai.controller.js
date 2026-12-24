@@ -12,7 +12,7 @@ const getReviewSummary = catchAsync(async (req, res) => {
 });
 
 const askShoppingAssistant = catchAsync(async (req, res) => {
-  const result = await aiService.askShoppingAssistant(req.body.question);
+  const result = await aiService.askShoppingAssistant(req.body.question, req.user, Boolean(req.headers.authorization));
   res.status(200).json({ success: true, message: 'Answer generated', data: result });
 });
 
