@@ -88,6 +88,34 @@ async function createProduct(data, requestingUser) {
   return Product.create(payload);
 }
 
+function getSearchWords(search) {
+  const text = search.trim().toLowerCase().replace(/\bsmart\s+phone/g, 'smartphone');
+  if (/^(phone|mobile)s?$/.test(text)) return ['smartphone'];
+  return text
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => (word.length > 3 && word.endsWith('s') ? word.slice(0, -1) : word));
+}
+
+async function buildSearchConditions(search) {
+  const [brands, categories] = await Promise.all([Brand.find().select('name'), Category.find().select('name')]);
+
+  return getSearchWords(search).map((word) => {
+    const re = new RegExp(escapeRegex(word), 'i');
+    const brandIds = brands.filter(({ name }) => re.test(name)).map(({ _id }) => _id);
+    const categoryIds = categories.filter(({ name }) => re.test(name)).map(({ _id }) => _id);
+    return {
+      $or: [
+        { name: re },
+        { tags: re },
+        { brand: { $in: brandIds } },
+        { category: { $in: categoryIds } },
+        { subcategory: { $in: categoryIds } },
+      ],
+    };
+  });
+}
+
 async function listProducts(query, requestingUser) {
   const { category, brand, seller, minPrice, maxPrice, featured, search, page, limit, sort, isActive } = query;
 
@@ -114,7 +142,8 @@ async function listProducts(query, requestingUser) {
     filter.isFeatured = true;
   }
   if (search) {
-    filter.name = { $regex: escapeRegex(String(search)), $options: 'i' };
+    const conditions = await buildSearchConditions(String(search));
+    if (conditions.length > 0) filter.$and = conditions;
   }
 
   // Visibility: admins see everything; a seller sees every status of their own

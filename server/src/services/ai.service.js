@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const Product = require('../models/Product');
 const Category = require('../models/Category');
+const Brand = require('../models/Brand');
 const Review = require('../models/Review');
 const ApiError = require('../utils/ApiError');
 const logger = require('../utils/logger');
@@ -198,6 +199,15 @@ function sortPhones(phones, question) {
   return phones;
 }
 
+async function findNamedPhoneBrandIds(question) {
+  const text = question.replace(/\biphones?\b/gi, 'apple').replace(/\bredmi\b/gi, 'xiaomi');
+  const phoneBrandIds = await Product.distinct('brand', { isActive: true, tags: PHONE_TAG });
+  const brands = await Brand.find({ _id: { $in: phoneBrandIds } }).select('name');
+  return brands
+    .filter((brand) => new RegExp(`\\b${escapeRegex(brand.name)}\\b`, 'i').test(text))
+    .map((brand) => brand._id);
+}
+
 async function findProductsForQuestion(question) {
   const priceLimit = parsePriceLimit(question);
   const keywords = extractKeywords(question);
@@ -216,8 +226,13 @@ async function findProductsForQuestion(question) {
   if (categoryIds.length > 0) {
     conditions.push({ category: { $in: categoryIds } }, { subcategory: { $in: categoryIds } });
   }
-  if (phonesOnly) filter.tags = PHONE_TAG;
-  else if (conditions.length > 0) filter.$or = conditions;
+  if (phonesOnly) {
+    filter.tags = PHONE_TAG;
+    const brandIds = await findNamedPhoneBrandIds(question);
+    if (brandIds.length > 0) filter.brand = { $in: brandIds };
+  } else if (conditions.length > 0) {
+    filter.$or = conditions;
+  }
   if (conditions.length === 0 && !priceLimit && !phonesOnly) return namedProducts;
 
   const products = await Product.find(filter)
