@@ -6,14 +6,13 @@
   "main": "src/server.js",
   "type": "commonjs",
   "engines": {
-    "node": ">=18.18"
+    "node": ">=20.19"
   },
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
     "seed": "node src/seed/index.js",
-    "reset-passwords": "node src/scripts/resetPasswords.js",
-    "test-double-payment": "node src/scripts/testDoublePayment.js"
+    "reset-passwords": "node src/scripts/resetPasswords.js"
   },
   "keywords": [],
   "author": "",

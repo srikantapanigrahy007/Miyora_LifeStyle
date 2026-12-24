@@ -65,7 +65,9 @@ Set these now with placeholder frontend URLs — you'll come back and fix `CUSTO
 | `ADMIN_URL` | `https://<your-admin-app>.vercel.app` | no trailing slash |
 | `GOOGLE_CLIENT_ID` | from Google Cloud Console | optional — omit and Google login just won't be offered |
 | `GOOGLE_CLIENT_SECRET` | from Google Cloud Console | optional |
-| `GOOGLE_CALLBACK_URL` | `https://<your-render-service>.onrender.com/api/v1/auth/google/callback` | must exactly match what's registered in Google Cloud Console |
+| `GOOGLE_CALLBACK_URL` | `https://miyora-lifestyle.vercel.app/api/v1/auth/google/callback` | storefront Google callback; must be registered in Google Cloud Console |
+| `GOOGLE_SELLER_CALLBACK_URL` | `https://miyora-seller.vercel.app/api/v1/auth/google/callback` | seller panel Google callback; must be registered in Google Cloud Console |
+| `TRUST_PROXY_HOPS` | `2` | requests reach the API through the Vercel rewrite and then Render's proxy |
 | `RAZORPAY_KEY_ID` | from Razorpay dashboard | optional — omit and checkout just returns "payments not configured" |
 | `RAZORPAY_KEY_SECRET` | from Razorpay dashboard | optional |
 
@@ -84,29 +86,31 @@ Repeat this **three times** — once each for `client`, `admin-panel`, `seller-p
 1. **Add New → Project** → import this repo.
 2. **Root Directory:** `client` (or `admin-panel` / `seller-panel`) — this is the setting that makes three separate projects out of one repo.
 3. Framework preset: Vite (auto-detected). Build command `npm run build`, output directory `dist` (defaults are correct).
-4. The `vercel.json` already in each of these folders adds the SPA rewrite Vercel needs for React Router (`BrowserRouter`) — without it, refreshing on any route other than `/` (e.g. `/products/some-slug`) would 404. Nothing to configure here, it's already in the repo.
+4. The `vercel.json` already in each of these folders has two rewrites: `/api/:path*` is proxied to `https://miyora-lifestyle.onrender.com/api/:path*`, and every other route falls back to `index.html` for React Router. The `/api` proxy makes the API look same-site to the browser, so the login cookie also works in Safari and on iPhone. Nothing to configure here, it's already in the repo.
+
+`VITE_API_BASE_URL` must stay unset (or be `/api/v1`) on Vercel. If it points straight at the Render URL, requests skip the proxy and Safari/iPhone users get logged out on refresh. If you already set it to the Render URL earlier, remove it and redeploy.
 
 ### Environment variables per app
 
 **`client`**
 | Key | Value |
 |---|---|
-| `VITE_API_BASE_URL` | `https://<your-render-service>.onrender.com/api/v1` |
-| `VITE_SELLER_URL` | `https://<your-seller-app>.vercel.app` |
+| `VITE_API_BASE_URL` | leave unset, or `/api/v1` |
+| `VITE_SELLER_URL` | `https://miyora-seller.vercel.app` |
 
 **`admin-panel`**
 | Key | Value |
 |---|---|
-| `VITE_API_BASE_URL` | `https://<your-render-service>.onrender.com/api/v1` |
-| `VITE_CUSTOMER_URL` | `https://<your-client-app>.vercel.app` |
-| `VITE_SELLER_URL` | `https://<your-seller-app>.vercel.app` |
+| `VITE_API_BASE_URL` | leave unset, or `/api/v1` |
+| `VITE_CUSTOMER_URL` | `https://miyora-lifestyle.vercel.app` |
+| `VITE_SELLER_URL` | `https://miyora-seller.vercel.app` |
 
 **`seller-panel`**
 | Key | Value |
 |---|---|
-| `VITE_API_BASE_URL` | `https://<your-render-service>.onrender.com/api/v1` |
-| `VITE_CUSTOMER_URL` | `https://<your-client-app>.vercel.app` |
-| `VITE_ADMIN_URL` | `https://<your-admin-app>.vercel.app` |
+| `VITE_API_BASE_URL` | leave unset, or `/api/v1` |
+| `VITE_CUSTOMER_URL` | `https://miyora-lifestyle.vercel.app` |
+| `VITE_ADMIN_URL` | `https://miyora-admin.vercel.app` |
 
 Deploy all three. You now have three real `.vercel.app` URLs.
 
@@ -115,9 +119,10 @@ Deploy all three. You now have three real `.vercel.app` URLs.
 ## Part 4 — Wire it back together
 
 1. **Render → your service → Environment**: update `CUSTOMER_URL`, `SELLER_URL`, `ADMIN_URL` to the three real Vercel URLs from Part 3 (no trailing slash). Save — Render redeploys automatically.
-2. **If using Google login** — Google Cloud Console → your OAuth client → Authorized redirect URIs → add
-   `https://<your-render-service>.onrender.com/api/v1/auth/google/callback`
-   (must match `GOOGLE_CALLBACK_URL` exactly, including scheme and no trailing slash).
+2. **If using Google login** — Google Cloud Console → your OAuth client → Authorized redirect URIs → add both
+   `https://miyora-lifestyle.vercel.app/api/v1/auth/google/callback` (matches `GOOGLE_CALLBACK_URL`)
+   `https://miyora-seller.vercel.app/api/v1/auth/google/callback` (matches `GOOGLE_SELLER_CALLBACK_URL`)
+   Each must match exactly, including scheme and no trailing slash.
 3. **If using real payments** — switch `RAZORPAY_KEY_ID`/`RAZORPAY_KEY_SECRET` on Render from test to live keys when you're ready; nothing else needs to change.
 
 ---
@@ -143,9 +148,9 @@ Run through this once everything above is live:
 These were found and fixed during a deployment-readiness audit, before this guide was written — you don't need to do anything for these, they're just documented here so you understand what changed and why:
 
 1. **`server/src/utils/cookie.js`** — the refresh-token cookie was `sameSite: 'strict'` unconditionally. That's fine in local dev (all three frontends and the API share `localhost`, just different ports), but in production the frontends and API are on genuinely different domains (Vercel vs Render). A `strict` cookie is never sent on that cross-site request, which would silently break "stay logged in" the moment this went live. Now `sameSite` is `'none'` (paired with `secure: true`, which was already conditional on `NODE_ENV=production`) in production, `'strict'` in dev.
-2. **`server/src/app.js`** — added `app.set('trust proxy', 1)`. Render's reverse proxy adds an `X-Forwarded-For` header; without `trust proxy` set, `express-rate-limit` v8 throws a validation error on every request that has that header (a deliberate safeguard against spoofing your way around rate limits). This would have made every API request fail once deployed.
-3. **`client/vercel.json`, `admin-panel/vercel.json`, `seller-panel/vercel.json`** — added the SPA rewrite rule Vercel needs for React Router client-side routing. Without it, a direct load or refresh on any route other than `/` 404s.
-4. **`server/package.json`** — added `engines.node: ">=18.18"` so Render provisions a compatible Node version.
+2. **`server/src/app.js`** — `app.set('trust proxy', env.trustProxyHops)`, read from `TRUST_PROXY_HOPS` (default `1`). Render's reverse proxy adds an `X-Forwarded-For` header; without `trust proxy` set, `express-rate-limit` v8 throws a validation error on every request that has that header (a deliberate safeguard against spoofing your way around rate limits). Requests now pass through two proxies (the Vercel rewrite, then Render), so production uses `TRUST_PROXY_HOPS=2`; with `1`, every user would share Vercel's IP and hit the rate limits together.
+3. **`client/vercel.json`, `admin-panel/vercel.json`, `seller-panel/vercel.json`** — the `/api` proxy rewrite to Render (for Safari/iPhone login), plus the SPA rewrite rule Vercel needs for React Router client-side routing. Without the SPA rule, a direct load or refresh on any route other than `/` 404s.
+4. **`server/package.json`** — `engines.node: ">=20.19"` so Render provisions a compatible Node version.
 
 ## Troubleshooting
 

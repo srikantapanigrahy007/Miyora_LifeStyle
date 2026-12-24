@@ -284,7 +284,7 @@ async function clearPurchasedCartItems(userId, orderItems) {
 
 async function markOrderPaid(orderId, paymentDetails) {
   const order = await Order.findOneAndUpdate(
-    { _id: orderId, paymentStatus: { $ne: 'PAID' } },
+    { _id: orderId, paymentStatus: { $in: ['PENDING', 'FAILED'] } },
     { $set: { ...paymentDetails, paymentStatus: 'PAID' } },
     { returnDocument: 'after' }
   );
@@ -315,7 +315,7 @@ async function verifyPayment(userId, { razorpayOrderId, razorpayPaymentId, razor
     throw new ApiError(404, 'Order not found');
   }
 
-  if (order.paymentStatus === 'PAID') {
+  if (['PAID', 'REFUNDED'].includes(order.paymentStatus)) {
     return serializeOrder(order);
   }
 

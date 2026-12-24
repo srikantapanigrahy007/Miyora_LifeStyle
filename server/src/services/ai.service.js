@@ -20,6 +20,7 @@ const STOP_WORDS = new Set([
   'looking', 'find', 'something', 'some', 'good', 'best', 'buy', 'please', 'what', 'which', 'under', 'below',
   'less', 'than', 'within', 'upto', 'price', 'budget', 'rupees', 'rs', 'inr', 'from', 'about', 'suggest',
   'recommend', 'give', 'get', 'me', 'my', 'is', 'there', 'do', 'does', 'cheap', 'around', 'max', 'maximum',
+  'lakh', 'lakhs', 'lac', 'lacs',
 ]);
 
 function escapeRegex(str) {
@@ -78,11 +79,16 @@ async function getReviewSummary(productId) {
   }
 }
 
+const PRICE_UNITS = { k: 1000, lakh: 100000, lakhs: 100000, lac: 100000, lacs: 100000 };
+
 function parsePriceLimit(question) {
   const match = question.match(
-    /(?:under|below|less than|within|upto|up to|max(?:imum)?|budget(?: of)?|cheaper than|<)\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]*)/i
+    /(?:under|below|less than|within|upto|up to|max(?:imum)?|budget(?: of)?|cheaper than|<)\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)\s*(k|lakhs?|lacs?)?\b/i
   );
-  return match ? Number(match[1].replace(/,/g, '')) : null;
+  if (!match) return null;
+  const amount = Number(match[1].replace(/,/g, ''));
+  const unit = match[2] ? PRICE_UNITS[match[2].toLowerCase()] : 1;
+  return Math.round(amount * unit);
 }
 
 function extractKeywords(question) {
