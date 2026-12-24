@@ -13,7 +13,8 @@ const {
 
 const MIN_REVIEWS_FOR_SUMMARY = 3;
 const MAX_REVIEWS_IN_PROMPT = 40;
-const MAX_ASSISTANT_PRODUCTS = 8;
+const MAX_ASSISTANT_PRODUCTS = 12;
+const MAX_PRODUCTS_PER_NAME_WORD = 3;
 
 const STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'that', 'this', 'are', 'you', 'have', 'any', 'can', 'show', 'need', 'want',
@@ -21,7 +22,12 @@ const STOP_WORDS = new Set([
   'less', 'than', 'within', 'upto', 'price', 'budget', 'rupees', 'rs', 'inr', 'from', 'about', 'suggest',
   'recommend', 'give', 'get', 'me', 'my', 'is', 'there', 'do', 'does', 'cheap', 'around', 'max', 'maximum',
   'lakh', 'lakhs', 'lac', 'lacs',
+  'has', 'had', 'was', 'were', 'how', 'why', 'who', 'when', 'where', 'will', 'would', 'should', 'could', 'its',
 ]);
+
+const PHONE_WORDS = ['phone', 'mobile', 'smartphone'];
+const PHONE_ACCESSORY_WORDS = ['case', 'cover', 'stand', 'mount', 'charger', 'cable', 'holder'];
+const PHONE_TAG = 'smartphone';
 
 function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -81,10 +87,11 @@ async function getReviewSummary(productId) {
 
 const PRICE_UNITS = { k: 1000, lakh: 100000, lakhs: 100000, lac: 100000, lacs: 100000 };
 
+const PRICE_LIMIT_PATTERN =
+  /(?:under|below|less than|within|upto|up to|max(?:imum)?|budget(?: of)?|cheaper than|<)\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)\s*(k|lakhs?|lacs?)?\b/i;
+
 function parsePriceLimit(question) {
-  const match = question.match(
-    /(?:under|below|less than|within|upto|up to|max(?:imum)?|budget(?: of)?|cheaper than|<)\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]*(?:\.\d+)?)\s*(k|lakhs?|lacs?)?\b/i
-  );
+  const match = question.match(PRICE_LIMIT_PATTERN);
   if (!match) return null;
   const amount = Number(match[1].replace(/,/g, ''));
   const unit = match[2] ? PRICE_UNITS[match[2].toLowerCase()] : 1;
@@ -101,7 +108,7 @@ function extractKeywords(question) {
 }
 
 function singular(word) {
-  return word.endsWith('s') ? word.slice(0, -1) : word;
+  return word.length > 3 && word.endsWith('s') ? word.slice(0, -1) : word;
 }
 
 async function findMatchingCategoryIds(keywords) {
@@ -117,10 +124,73 @@ function isProductActive(product) {
   return Boolean(product.isActive && product.brand?.isActive !== false && product.category?.isActive !== false);
 }
 
+function toNameWords(text) {
+  const words = text
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word && !STOP_WORDS.has(word));
+  return new Set(words.map(singular));
+}
+
+function isPhoneQuestion(question) {
+  const words = toNameWords(question);
+  return PHONE_WORDS.some((word) => words.has(word)) && !PHONE_ACCESSORY_WORDS.some((word) => words.has(word));
+}
+
+async function findNamedProducts(question, priceLimit, phonesOnly) {
+  const questionWords = [...toNameWords(question.replace(PRICE_LIMIT_PATTERN, ' '))].filter(
+    (word) => !phonesOnly || !PHONE_WORDS.includes(word)
+  );
+  const products = await Product.find({ isActive: true })
+    .select('name price brand category tags isActive')
+    .populate('brand', 'name isActive')
+    .populate('category', 'name isActive')
+    .lean();
+
+  const candidates = products.filter(isProductActive).map((product) => {
+    const nameWords = toNameWords(`${product.brand?.name || ''} ${product.name}`);
+    return { product, matched: questionWords.filter((word) => nameWords.has(word)) };
+  });
+
+  const wordCounts = {};
+  candidates.forEach(({ matched }) => {
+    matched.forEach((word) => {
+      wordCounts[word] = (wordCounts[word] || 0) + 1;
+    });
+  });
+  candidates.forEach((candidate) => {
+    candidate.score = candidate.matched.reduce((sum, word) => sum + 1 / wordCounts[word], 0);
+  });
+
+  const named = new Set();
+  questionWords
+    .filter((word) => wordCounts[word] && !/^\d+$/.test(word))
+    .forEach((word) => {
+      const matches = candidates.filter(({ matched }) => matched.includes(word));
+      const bestScore = Math.max(...matches.map(({ score }) => score));
+      const best = matches.filter(({ score }) => score === bestScore);
+      if (best.length <= MAX_PRODUCTS_PER_NAME_WORD) best.forEach((candidate) => named.add(candidate));
+    });
+
+  const ids = [...named]
+    .filter(({ product, matched }) => !priceLimit || product.price <= priceLimit || matched.length >= 2)
+    .filter(({ product, matched }) => !phonesOnly || product.tags?.includes(PHONE_TAG) || matched.length >= 2)
+    .sort((a, b) => b.score - a.score || a.product.name.length - b.product.name.length)
+    .slice(0, MAX_ASSISTANT_PRODUCTS)
+    .map(({ product }) => String(product._id));
+
+  const fullProducts = await Product.find({ _id: { $in: ids } })
+    .populate('brand', 'name isActive')
+    .populate('category', 'name isActive');
+  return fullProducts.sort((a, b) => ids.indexOf(String(a._id)) - ids.indexOf(String(b._id)));
+}
+
 async function findProductsForQuestion(question) {
   const priceLimit = parsePriceLimit(question);
   const keywords = extractKeywords(question);
   const categoryIds = await findMatchingCategoryIds(keywords);
+  const phonesOnly = isPhoneQuestion(question);
+  const namedProducts = await findNamedProducts(question, priceLimit, phonesOnly);
 
   const filter = { isActive: true };
   if (priceLimit) filter.price = { $lte: priceLimit };
@@ -133,8 +203,9 @@ async function findProductsForQuestion(question) {
   if (categoryIds.length > 0) {
     conditions.push({ category: { $in: categoryIds } }, { subcategory: { $in: categoryIds } });
   }
-  if (conditions.length > 0) filter.$or = conditions;
-  if (conditions.length === 0 && !priceLimit) return [];
+  if (phonesOnly) filter.tags = PHONE_TAG;
+  else if (conditions.length > 0) filter.$or = conditions;
+  if (conditions.length === 0 && !priceLimit && !phonesOnly) return namedProducts;
 
   const products = await Product.find(filter)
     .sort({ rating: -1, createdAt: -1 })
@@ -142,7 +213,13 @@ async function findProductsForQuestion(question) {
     .populate('brand', 'name isActive')
     .populate('category', 'name isActive');
 
-  return products.filter(isProductActive).slice(0, MAX_ASSISTANT_PRODUCTS);
+  const namedIds = new Set(namedProducts.map((product) => String(product._id)));
+  const otherProducts = products.filter((product) => isProductActive(product) && !namedIds.has(String(product._id)));
+  return [...namedProducts, ...otherProducts].slice(0, MAX_ASSISTANT_PRODUCTS);
+}
+
+function toSpecificationText(specifications = []) {
+  return specifications.map(({ key, value }) => `${key}: ${value}`).join('; ');
 }
 
 function toProductLink(product) {
@@ -173,6 +250,7 @@ async function askShoppingAssistant(question) {
     rating: product.rating,
     inStock: product.stock > 0,
     summary: (product.shortDescription || '').slice(0, 200),
+    specifications: toSpecificationText(product.specifications),
   }));
 
   try {

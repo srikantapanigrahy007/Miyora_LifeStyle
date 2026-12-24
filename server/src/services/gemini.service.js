@@ -9,7 +9,7 @@ function isConfigured() {
   return Boolean(env.gemini.apiKey && env.gemini.model);
 }
 
-const RETRY_DELAY_MS = 1500;
+const RETRY_DELAYS_MS = [1500, 3000, 6000];
 
 function callGemini(prompt) {
   return fetch(`${GEMINI_BASE_URL}/${encodeURIComponent(env.gemini.model)}:generateContent`, {
@@ -31,8 +31,9 @@ async function generateJson(prompt) {
   let response;
   try {
     response = await callGemini(prompt);
-    if (response.status === 503) {
-      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+    for (const delay of RETRY_DELAYS_MS) {
+      if (response.status !== 503) break;
+      await new Promise((resolve) => setTimeout(resolve, delay));
       response = await callGemini(prompt);
     }
   } catch (err) {
