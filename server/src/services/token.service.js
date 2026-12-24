@@ -11,6 +11,7 @@ function generateAccessToken(user) {
 function generateRefreshToken(user) {
   return jwt.sign({ sub: user._id.toString() }, env.jwt.refreshSecret, {
     expiresIn: env.jwt.refreshExpiry,
+    jwtid: crypto.randomUUID(),
   });
 }
 

@@ -1,0 +1,188 @@
+const crypto = require('crypto');
+const Product = require('../models/Product');
+const Category = require('../models/Category');
+const Review = require('../models/Review');
+const ApiError = require('../utils/ApiError');
+const logger = require('../utils/logger');
+const { generateJson } = require('./gemini.service');
+const {
+  productDescriptionPrompt,
+  reviewSummaryPrompt,
+  shoppingAssistantPrompt,
+} = require('../prompts/ai.prompts');
+
+const MIN_REVIEWS_FOR_SUMMARY = 3;
+const MAX_REVIEWS_IN_PROMPT = 40;
+const MAX_ASSISTANT_PRODUCTS = 8;
+
+const STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'are', 'you', 'have', 'any', 'can', 'show', 'need', 'want',
+  'looking', 'find', 'something', 'some', 'good', 'best', 'buy', 'please', 'what', 'which', 'under', 'below',
+  'less', 'than', 'within', 'upto', 'price', 'budget', 'rupees', 'rs', 'inr', 'from', 'about', 'suggest',
+  'recommend', 'give', 'get', 'me', 'my', 'is', 'there', 'do', 'does', 'cheap', 'around', 'max', 'maximum',
+]);
+
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+async function generateProductDescription({ name, category, brand, specifications }) {
+  const result = await generateJson(productDescriptionPrompt({ name, category, brand, specifications }));
+  const description = typeof result?.description === 'string' ? result.description.trim() : '';
+  const shortDescription = typeof result?.shortDescription === 'string' ? result.shortDescription.trim() : '';
+  if (!description) {
+    throw new ApiError(502, 'The AI service gave an unexpected answer. Please try again.');
+  }
+  return { description, shortDescription: shortDescription.slice(0, 300) };
+}
+
+function buildReviewsKey(reviews) {
+  const fingerprint = reviews.map((review) => `${review._id}:${new Date(review.updatedAt).getTime()}`).join('|');
+  return crypto.createHash('sha256').update(fingerprint).digest('hex');
+}
+
+async function getReviewSummary(productId) {
+  const product = await Product.findOne({ _id: productId, isActive: true }).select('+reviewSummary');
+  if (!product) {
+    throw new ApiError(404, 'Product not found');
+  }
+
+  const reviews = await Review.find({ product: product._id, isApproved: true })
+    .sort({ createdAt: -1 })
+    .select('rating title comment updatedAt');
+  if (reviews.length < MIN_REVIEWS_FOR_SUMMARY) {
+    return { summary: null };
+  }
+
+  const reviewsKey = buildReviewsKey(reviews);
+  if (product.reviewSummary?.text && product.reviewSummary.reviewsKey === reviewsKey) {
+    return { summary: product.reviewSummary.text };
+  }
+
+  try {
+    const promptReviews = reviews
+      .slice(0, MAX_REVIEWS_IN_PROMPT)
+      .map((review) => ({ rating: review.rating, title: review.title, comment: review.comment }));
+    const result = await generateJson(reviewSummaryPrompt(promptReviews));
+    const text = typeof result?.summary === 'string' ? result.summary.trim() : '';
+    if (!text) return { summary: null };
+
+    await Product.updateOne(
+      { _id: product._id },
+      { $set: { reviewSummary: { text, reviewsKey, generatedAt: new Date() } } }
+    );
+    return { summary: text };
+  } catch (err) {
+    logger.warn(`Review summary skipped for product ${product._id}: ${err.message}`);
+    return { summary: null };
+  }
+}
+
+function parsePriceLimit(question) {
+  const match = question.match(
+    /(?:under|below|less than|within|upto|up to|max(?:imum)?|budget(?: of)?|cheaper than|<)\s*(?:rs\.?|inr|₹)?\s*(\d[\d,]*)/i
+  );
+  return match ? Number(match[1].replace(/,/g, '')) : null;
+}
+
+function extractKeywords(question) {
+  return question
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((word) => word.length >= 3 && !STOP_WORDS.has(word) && !/^\d+$/.test(word))
+    .slice(0, 8);
+}
+
+function singular(word) {
+  return word.endsWith('s') ? word.slice(0, -1) : word;
+}
+
+async function findMatchingCategoryIds(keywords) {
+  if (keywords.length === 0) return [];
+  const categories = await Category.find({ isActive: true }).select('name');
+  const wanted = new Set(keywords.map(singular));
+  return categories
+    .filter((category) => category.name.toLowerCase().split(/\s+/).some((word) => wanted.has(singular(word))))
+    .map((category) => category._id);
+}
+
+function isProductActive(product) {
+  return Boolean(product.isActive && product.brand?.isActive !== false && product.category?.isActive !== false);
+}
+
+async function findProductsForQuestion(question) {
+  const priceLimit = parsePriceLimit(question);
+  const keywords = extractKeywords(question);
+  const categoryIds = await findMatchingCategoryIds(keywords);
+
+  const filter = { isActive: true };
+  if (priceLimit) filter.price = { $lte: priceLimit };
+
+  const conditions = [];
+  keywords.forEach((word) => {
+    const re = { $regex: escapeRegex(singular(word)), $options: 'i' };
+    conditions.push({ name: re }, { tags: re }, { shortDescription: re });
+  });
+  if (categoryIds.length > 0) {
+    conditions.push({ category: { $in: categoryIds } }, { subcategory: { $in: categoryIds } });
+  }
+  if (conditions.length > 0) filter.$or = conditions;
+  if (conditions.length === 0 && !priceLimit) return [];
+
+  const products = await Product.find(filter)
+    .sort({ rating: -1, createdAt: -1 })
+    .limit(30)
+    .populate('brand', 'name isActive')
+    .populate('category', 'name isActive');
+
+  return products.filter(isProductActive).slice(0, MAX_ASSISTANT_PRODUCTS);
+}
+
+function toProductLink(product) {
+  return {
+    _id: product._id,
+    name: product.name,
+    slug: product.slug,
+    price: product.price,
+    image: product.images?.[0]?.url || '',
+  };
+}
+
+async function askShoppingAssistant(question) {
+  const products = await findProductsForQuestion(question);
+  if (products.length === 0) {
+    return {
+      answer: "Sorry, I couldn't find any products in our store that match that. Try different words or a higher budget.",
+      products: [],
+    };
+  }
+
+  const promptProducts = products.map((product) => ({
+    id: String(product._id),
+    name: product.name,
+    brand: product.brand?.name || '',
+    category: product.category?.name || '',
+    price: product.price,
+    rating: product.rating,
+    inStock: product.stock > 0,
+    summary: (product.shortDescription || '').slice(0, 200),
+  }));
+
+  try {
+    const result = await generateJson(shoppingAssistantPrompt(question, promptProducts));
+    const answer = typeof result?.answer === 'string' ? result.answer.trim() : '';
+    const pickedIds = new Set(Array.isArray(result?.productIds) ? result.productIds.map(String) : []);
+    const picked = products.filter((product) => pickedIds.has(String(product._id)));
+    if (!answer) throw new ApiError(502, 'Empty answer');
+    return { answer, products: picked.map(toProductLink) };
+  } catch (err) {
+    logger.warn(`Shopping assistant fell back to plain search: ${err.message}`);
+    return {
+      answer: 'The AI assistant is unavailable right now, but these products match your search:',
+      products: products.map(toProductLink),
+    };
+  }
+}
+
+module.exports = { generateProductDescription, getReviewSummary, askShoppingAssistant };

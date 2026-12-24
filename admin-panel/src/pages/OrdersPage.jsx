@@ -35,6 +35,7 @@ export default function OrdersPage() {
   const [search, setSearch] = useState('');
   const [orderStatus, setOrderStatus] = useState('');
   const [paymentStatus, setPaymentStatus] = useState('');
+  const [returnStatus, setReturnStatus] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [page, setPage] = useState(1);
@@ -45,6 +46,7 @@ export default function OrdersPage() {
     search: search || undefined,
     orderStatus: orderStatus || undefined,
     paymentStatus: paymentStatus || undefined,
+    returnStatus: returnStatus || undefined,
     from: from || undefined,
     to: to || undefined,
   };
@@ -74,6 +76,13 @@ export default function OrdersPage() {
           <option value="PAID">Paid</option>
           <option value="FAILED">Failed</option>
           <option value="REFUNDED">Refunded</option>
+        </select>
+        <select value={returnStatus} onChange={(e) => { setReturnStatus(e.target.value); setPage(1); }} className="rounded-lg border border-line bg-white px-3 py-2 text-sm focus:border-brand-400 focus:outline-none">
+          <option value="">All returns</option>
+          <option value="REQUESTED">Return requests</option>
+          <option value="APPROVED">Return approved</option>
+          <option value="REJECTED">Return rejected</option>
+          <option value="RECEIVED">Return received</option>
         </select>
         <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} className="rounded-lg border border-line bg-white px-3 py-2 text-sm focus:border-brand-400 focus:outline-none" />
         <input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} className="rounded-lg border border-line bg-white px-3 py-2 text-sm focus:border-brand-400 focus:outline-none" />
@@ -115,6 +124,12 @@ export default function OrdersPage() {
                     </td>
                     <td className="px-4 py-3">
                       <Badge tone={ORDER_STATUS_TONE[o.orderStatus] || 'neutral'}>{o.orderStatus.replace(/_/g, ' ')}</Badge>
+                      {o.returnStatus && o.returnStatus !== 'NONE' && (
+                        <Badge tone="warning" className="ml-1">RETURN {o.returnStatus}</Badge>
+                      )}
+                      {o.refundStatus && o.refundStatus !== 'NONE' && (
+                        <Badge tone={o.refundStatus === 'FAILED' ? 'danger' : 'neutral'} className="ml-1">REFUND {o.refundStatus}</Badge>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-ink-soft">
                       {new Date(o.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}

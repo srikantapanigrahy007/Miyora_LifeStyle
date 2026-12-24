@@ -11,6 +11,7 @@ const addressRoutes = require('./address.routes');
 const orderRoutes = require('./order.routes');
 const adminRoutes = require('./admin.routes');
 const sellerRoutes = require('./seller.routes');
+const aiRoutes = require('./ai.routes');
 
 const router = express.Router();
 
@@ -29,5 +30,6 @@ router.use('/addresses', addressRoutes);
 router.use('/orders', orderRoutes);
 router.use('/admin', adminRoutes);
 router.use('/seller', sellerRoutes);
+router.use('/ai', aiRoutes);
 
 module.exports = router;

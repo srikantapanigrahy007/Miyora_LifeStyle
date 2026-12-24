@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2, Sparkles } from 'lucide-react';
 import TextField from './common/TextField';
 import Button from './common/Button';
 import { useCategoryOptions, useBrandOptions, useCreateBrand } from '../hooks/useCatalogOptions';
+import { generateProductDescription } from '../services/sellerAi.service';
 
 function KeyValueEditor({ label, entries, onChange, keyPlaceholder = 'Key', valuePlaceholder = 'Value' }) {
   function updateRow(i, field, value) {
@@ -178,6 +179,8 @@ export default function ProductForm({ initial, onSubmit, onCancel, submitting, e
   const [newBrandMode, setNewBrandMode] = useState(false);
   const [newBrandName, setNewBrandName] = useState('');
   const [newBrandError, setNewBrandError] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiMessage, setAiMessage] = useState('');
 
   const [form, setForm] = useState({
     name: initial?.name || '',
@@ -205,6 +208,8 @@ export default function ProductForm({ initial, onSubmit, onCancel, submitting, e
   const [attributes, setAttributes] = useState(toEntries(initial?.attributes));
   const [variants, setVariants] = useState(
     (initial?.variants || []).map((v) => ({
+      _id: v._id,
+      images: v.images,
       sku: v.sku,
       price: v.price ?? '',
       stock: v.stock,
@@ -221,6 +226,33 @@ export default function ProductForm({ initial, onSubmit, onCancel, submitting, e
       value: form[name],
       onChange: (e) => setForm((f) => ({ ...f, [name]: e.target.value })),
     };
+  }
+
+  async function handleGenerateDescription() {
+    setAiMessage('');
+    if (form.name.trim().length < 2) {
+      setAiMessage('Add a product name first.');
+      return;
+    }
+    setAiLoading(true);
+    try {
+      const result = await generateProductDescription({
+        name: form.name.trim(),
+        category: (categories || []).find((c) => c._id === form.category)?.name || '',
+        brand: (brands || []).find((b) => b._id === form.brand)?.name || '',
+        specifications: specifications.filter((s) => s.key.trim() && s.value.trim()),
+      });
+      setForm((f) => ({
+        ...f,
+        description: result.description,
+        shortDescription: result.shortDescription || f.shortDescription,
+      }));
+      setAiMessage('Draft added. Please review and edit it before saving.');
+    } catch (err) {
+      setAiMessage(err.response?.data?.message || 'Could not generate a description right now.');
+    } finally {
+      setAiLoading(false);
+    }
   }
 
   // POST /brands allows SELLER too (see server's brand.routes.js) — a brand
@@ -279,6 +311,8 @@ export default function ProductForm({ initial, onSubmit, onCancel, submitting, e
       payload.variants = variants
         .filter((v) => v.sku.trim())
         .map((v) => ({
+          _id: v._id,
+          images: v.images,
           sku: v.sku.trim(),
           price: v.price !== '' ? Number(v.price) : undefined,
           stock: Number(v.stock) || 0,
@@ -301,6 +335,15 @@ export default function ProductForm({ initial, onSubmit, onCancel, submitting, e
         <TextField id="p-slug" label="Slug (optional)" {...field('slug')} />
       </div>
 
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="outline" size="sm" onClick={handleGenerateDescription} disabled={aiLoading}>
+          <Sparkles size={14} />
+          {aiLoading ? 'Generating...' : 'Generate description'}
+        </Button>
+        <p className="text-xs text-ink-soft">
+          {aiMessage || 'Uses the name, category, brand and specifications. Nothing is saved until you submit.'}
+        </p>
+      </div>
       <TextField id="p-shortdesc" label="Short description" {...field('shortDescription')} />
       <div>
         <label htmlFor="p-desc" className="mb-1.5 block text-sm font-medium text-ink">Description</label>

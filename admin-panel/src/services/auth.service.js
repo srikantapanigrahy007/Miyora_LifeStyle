@@ -1,4 +1,5 @@
 import apiClient from './apiClient';
+import { withRefreshLock } from '../utils/refreshLock';
 import { AUTH_AUDIENCE } from '../constants/config';
 
 // No register() export — admin accounts are never publicly self-registerable (see
@@ -11,6 +12,6 @@ export const login = (payload) => apiClient.post('/auth/login', { ...payload, au
 export const logout = () => apiClient.post('/auth/logout').then((r) => r.data);
 
 export const refreshSession = () =>
-  apiClient.post('/auth/refresh-token', { audience: AUTH_AUDIENCE }).then((r) => r.data);
+  withRefreshLock(() => apiClient.post('/auth/refresh-token', { audience: AUTH_AUDIENCE })).then((r) => r.data);
 
 export const fetchMe = () => apiClient.get('/auth/me').then((r) => r.data);

@@ -19,6 +19,7 @@ import WishlistPage from '../pages/WishlistPage';
 import CheckoutPage from '../pages/CheckoutPage';
 import OrdersPage from '../pages/OrdersPage';
 import OrderDetailPage from '../pages/OrderDetailPage';
+import InvoicePage from '../pages/InvoicePage';
 import NotFoundPage from '../pages/NotFoundPage';
 
 // Admin and seller are now their own separate Vite apps (admin-panel/, seller-panel/)
@@ -83,6 +84,14 @@ export default function AppRoutes() {
           element={
             <ProtectedRoute>
               <OrderDetailPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/orders/:id/invoice"
+          element={
+            <ProtectedRoute>
+              <InvoicePage />
             </ProtectedRoute>
           }
         />

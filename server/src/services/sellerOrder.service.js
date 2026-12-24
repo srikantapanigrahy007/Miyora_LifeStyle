@@ -1,6 +1,7 @@
 const Order = require('../models/Order');
 const Product = require('../models/Product');
 const ApiError = require('../utils/ApiError');
+const { ITEM_STATUS_FLOW } = require('../constants/order.constants');
 
 function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -49,6 +50,7 @@ function serializeSellerOrder(order, sellerItems, sellerAmount) {
     createdAt: order.createdAt,
     paymentStatus: order.paymentStatus,
     orderStatus: order.orderStatus,
+    returnStatus: order.returnStatus || 'NONE',
     items: sellerItems.map(serializeSellerItem),
     sellerAmount,
     // Only what's needed to fulfil the shipment — name/phone/address, nothing else
@@ -168,13 +170,33 @@ async function updateSellerOrderItemStatus(sellerId, orderId, itemStatus) {
     throw new ApiError(409, 'This order cannot be updated right now');
   }
 
-  sellerItemIndexes.forEach((idx) => {
-    order.items[idx].itemStatus = itemStatus;
+  const targetRank = ITEM_STATUS_FLOW.indexOf(itemStatus);
+  const isBackward = sellerItemIndexes.some((idx) => {
+    const currentRank = ITEM_STATUS_FLOW.indexOf(order.items[idx].itemStatus);
+    return currentRank === -1 || currentRank > targetRank;
   });
-  await order.save();
+  if (isBackward) {
+    throw new ApiError(409, `Item status can only move forward. Some of your items are already past ${itemStatus}.`);
+  }
 
-  const { sellerItems, sellerAmount } = scopeOrderToSeller(order, sellerProductIdSet);
-  return serializeSellerOrder(order, sellerItems, sellerAmount);
+  const updated = await Order.findOneAndUpdate(
+    {
+      _id: order._id,
+      paymentStatus: 'PAID',
+      orderStatus: { $nin: ['CANCELLED', 'PAYMENT_REVIEW_REQUIRED'] },
+    },
+    { $set: { 'items.$[mine].itemStatus': itemStatus } },
+    {
+      returnDocument: 'after',
+      arrayFilters: [{ 'mine.product': { $in: sellerProductIds }, 'mine.itemStatus': { $in: ITEM_STATUS_FLOW } }],
+    }
+  );
+  if (!updated) {
+    throw new ApiError(409, 'This order cannot be updated right now');
+  }
+
+  const { sellerItems, sellerAmount } = scopeOrderToSeller(updated, sellerProductIdSet);
+  return serializeSellerOrder(updated, sellerItems, sellerAmount);
 }
 
 module.exports = { getSellerOrders, getSellerOrderById, updateSellerOrderItemStatus };

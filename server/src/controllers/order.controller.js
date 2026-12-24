@@ -31,4 +31,9 @@ const confirmDelivery = catchAsync(async (req, res) => {
   res.status(200).json({ success: true, message: 'Delivery confirmed', data: { order } });
 });
 
-module.exports = { listOrders, getOrder, createPayment, verifyPayment, cancelOrder, confirmDelivery };
+const requestReturn = catchAsync(async (req, res) => {
+  const order = await orderService.requestReturn(req.user._id, req.params.id, req.body.reason);
+  res.status(200).json({ success: true, message: 'Return requested', data: { order } });
+});
+
+module.exports = { listOrders, getOrder, createPayment, verifyPayment, cancelOrder, confirmDelivery, requestReturn };

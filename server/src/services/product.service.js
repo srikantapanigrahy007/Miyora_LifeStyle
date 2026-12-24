@@ -2,6 +2,7 @@ const Product = require('../models/Product');
 const Category = require('../models/Category');
 const Brand = require('../models/Brand');
 const User = require('../models/User');
+const Order = require('../models/Order');
 const ApiError = require('../utils/ApiError');
 const { generateUniqueSlug } = require('../utils/slug');
 const isValidObjectId = require('../utils/isValidObjectId');
@@ -255,6 +256,11 @@ async function deleteProduct(id, requestingUser) {
   const isOwner = String(product.seller) === String(requestingUser._id);
   if (!isAdmin && !isOwner) {
     throw new ApiError(403, 'You do not have permission to delete this product');
+  }
+
+  const hasOrders = await Order.exists({ 'items.product': product._id });
+  if (hasOrders) {
+    throw new ApiError(409, 'This product has been ordered before, so it cannot be deleted. Deactivate it instead to hide it from the store.');
   }
 
   await product.deleteOne();

@@ -1,4 +1,5 @@
 import apiClient from './apiClient';
+import { withRefreshLock } from '../utils/refreshLock';
 import { API_BASE_URL, AUTH_AUDIENCE } from '../constants/config';
 
 export const login = (payload) => apiClient.post('/auth/login', { ...payload, audience: AUTH_AUDIENCE }).then((r) => r.data);
@@ -12,7 +13,7 @@ export const register = (payload) =>
 export const logout = () => apiClient.post('/auth/logout').then((r) => r.data);
 
 export const refreshSession = () =>
-  apiClient.post('/auth/refresh-token', { audience: AUTH_AUDIENCE }).then((r) => r.data);
+  withRefreshLock(() => apiClient.post('/auth/refresh-token', { audience: AUTH_AUDIENCE })).then((r) => r.data);
 
 export const fetchMe = () => apiClient.get('/auth/me').then((r) => r.data);
 

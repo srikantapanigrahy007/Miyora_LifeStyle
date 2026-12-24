@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { ORDER_STATUSES, PAYMENT_STATUSES } = require('../constants/order.constants');
+const { ORDER_STATUSES, PAYMENT_STATUSES, REFUND_STATUSES, RETURN_STATUSES } = require('../constants/order.constants');
 
 // Historical snapshot — deliberately duplicates product/brand/price data so that
 // future edits to the catalog (price changes, renames, deletions) never alter what
@@ -24,6 +24,7 @@ const orderItemSchema = new mongoose.Schema(
     // it never feeds back into orderStatus — orderStatus remains the sole
     // customer/admin-facing authoritative status, controlled only by admin/system.
     itemStatus: { type: String, enum: ORDER_STATUSES, default: 'PLACED' },
+    stockDeducted: { type: Boolean },
   },
   { _id: false }
 );
@@ -43,6 +44,22 @@ const shippingAddressSnapshotSchema = new mongoose.Schema(
   },
   { _id: false }
 );
+
+const refundSchemaFields = {
+  refundId: { type: String, default: '' },
+  refundStatus: { type: String, enum: REFUND_STATUSES, default: 'NONE' },
+  refundAmount: { type: Number, default: 0 },
+  refundedAt: { type: Date, default: null },
+};
+
+const returnSchemaFields = {
+  returnStatus: { type: String, enum: RETURN_STATUSES, default: 'NONE' },
+  returnReason: { type: String, default: '' },
+  returnRequestedAt: { type: Date, default: null },
+  returnDecisionNote: { type: String, default: '' },
+  returnDecidedAt: { type: Date, default: null },
+  returnReceivedAt: { type: Date, default: null },
+};
 
 const orderSchema = new mongoose.Schema(
   {
@@ -74,10 +91,13 @@ const orderSchema = new mongoose.Schema(
     // reporting what they did on their end; this is the customer independently
     // acknowledging they actually received it.
     deliveryConfirmedAt: { type: Date, default: null },
+    ...refundSchemaFields,
+    ...returnSchemaFields,
   },
   { timestamps: true }
 );
 
 orderSchema.index({ user: 1, createdAt: -1 });
+orderSchema.index({ returnStatus: 1 });
 
 module.exports = mongoose.model('Order', orderSchema);

@@ -72,6 +72,11 @@ const productSchema = new mongoose.Schema(
     seller: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     isActive: { type: Boolean, default: true },
     isFeatured: { type: Boolean, default: false },
+    reviewSummary: {
+      type: { text: String, reviewsKey: String, generatedAt: Date },
+      select: false,
+      default: undefined,
+    },
   },
   { timestamps: true }
 );

@@ -205,6 +205,8 @@ export default function ProductForm({ initial, onSubmit, onCancel, submitting, e
   const [attributes, setAttributes] = useState(toEntries(initial?.attributes));
   const [variants, setVariants] = useState(
     (initial?.variants || []).map((v) => ({
+      _id: v._id,
+      images: v.images,
       sku: v.sku,
       price: v.price ?? '',
       stock: v.stock,
@@ -279,6 +281,8 @@ export default function ProductForm({ initial, onSubmit, onCancel, submitting, e
       payload.variants = variants
         .filter((v) => v.sku.trim())
         .map((v) => ({
+          _id: v._id,
+          images: v.images,
           sku: v.sku.trim(),
           price: v.price !== '' ? Number(v.price) : undefined,
           stock: Number(v.stock) || 0,

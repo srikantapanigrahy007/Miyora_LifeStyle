@@ -20,7 +20,8 @@ const ORDER_STATUS_TONE = {
   PAYMENT_REVIEW_REQUIRED: 'warning',
 };
 const PAYMENT_STATUS_TONE = { PENDING: 'warning', PAID: 'success', FAILED: 'danger', REFUNDED: 'neutral' };
-const ITEM_STATUS_TONE = { PLACED: 'neutral', PACKED: 'brand', SHIPPED: 'brand', DELIVERED: 'success' };
+const ITEM_STATUS_TONE = { PLACED: 'neutral', PACKED: 'brand', SHIPPED: 'brand', DELIVERED: 'success', CANCELLED: 'danger' };
+const ITEM_STATUS_FLOW = ['PLACED', 'PACKED', 'SHIPPED', 'DELIVERED'];
 
 // Seller may declare THEIR OWN items packed/shipped/delivered — never OUT_FOR_
 // DELIVERY (a courier-only event this app has no visibility into), never cancel,
@@ -42,8 +43,9 @@ export default function OrderDetailPage() {
     return <ErrorState title="Order not found" message="This order doesn't exist or has none of your items." onRetry={refetch} />;
   }
 
-  const currentItemStatus = order.items[0]?.itemStatus || 'PLACED';
-  const nextItemStatus = NEXT_ITEM_STATUS[currentItemStatus];
+  const itemRanks = order.items.map((item) => ITEM_STATUS_FLOW.indexOf(item.itemStatus));
+  const lowestRank = itemRanks.includes(-1) ? -1 : Math.min(...itemRanks);
+  const nextItemStatus = lowestRank === -1 ? undefined : NEXT_ITEM_STATUS[ITEM_STATUS_FLOW[lowestRank]];
   const canAdvance =
     Boolean(nextItemStatus) && order.paymentStatus === 'PAID' && !['CANCELLED', 'PAYMENT_REVIEW_REQUIRED'].includes(order.orderStatus);
 
@@ -61,6 +63,18 @@ export default function OrderDetailPage() {
         <div className="mb-6 flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4">
           <AlertTriangle size={20} className="mt-0.5 shrink-0 text-amber-600" />
           <p className="text-sm text-amber-800">This order is under review and can&apos;t be updated right now.</p>
+        </div>
+      )}
+      {order.orderStatus === 'CANCELLED' && (
+        <div className="mb-6 flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-4">
+          <AlertTriangle size={20} className="mt-0.5 shrink-0 text-red-600" />
+          <p className="text-sm text-red-800">This order was cancelled. Do not pack or ship these items.</p>
+        </div>
+      )}
+      {order.returnStatus && order.returnStatus !== 'NONE' && (
+        <div className="mb-6 rounded-2xl border border-line bg-white p-4 text-sm text-ink-soft">
+          The customer has a return for this order. Return status: <span className="font-medium text-ink">{order.returnStatus}</span>.
+          The admin team handles returns.
         </div>
       )}
 

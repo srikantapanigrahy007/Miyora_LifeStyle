@@ -25,4 +25,12 @@ const authLimiter = rateLimit({
   message: { success: false, message: 'Too many attempts, please try again later' },
 });
 
-module.exports = { generalLimiter, authLimiter };
+const aiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isProd ? 20 : 200,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'You have used the AI features a lot. Please try again in a few minutes.' },
+});
+
+module.exports = { generalLimiter, authLimiter, aiLimiter };

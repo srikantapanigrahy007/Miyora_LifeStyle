@@ -16,6 +16,7 @@ const env = {
   sellerUrl: process.env.SELLER_URL || 'http://localhost:5175',
   adminUrl: process.env.ADMIN_URL || 'http://localhost:5174',
   serverUrl: process.env.SERVER_URL || 'http://localhost:5000',
+  trustProxyHops: Number(process.env.TRUST_PROXY_HOPS) || 1,
   mongoUri: process.env.MONGODB_URI,
   jwt: {
     secret: process.env.JWT_SECRET,
@@ -28,10 +29,19 @@ const env = {
     clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
     callbackUrl:
       process.env.GOOGLE_CALLBACK_URL || 'http://localhost:5000/api/v1/auth/google/callback',
+    sellerCallbackUrl:
+      process.env.GOOGLE_SELLER_CALLBACK_URL ||
+      process.env.GOOGLE_CALLBACK_URL ||
+      'http://localhost:5000/api/v1/auth/google/callback',
   },
   razorpay: {
     keyId: process.env.RAZORPAY_KEY_ID || '',
     keySecret: process.env.RAZORPAY_KEY_SECRET || '',
+    webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || '',
+  },
+  gemini: {
+    apiKey: process.env.GEMINI_API_KEY || '',
+    model: process.env.GEMINI_MODEL || '',
   },
 };
 

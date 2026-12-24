@@ -17,6 +17,7 @@ const specificationSchema = z.object({
 });
 
 const variantSchema = z.object({
+  _id: objectIdSchema.optional(),
   sku: z.string().trim().min(1, 'Variant SKU is required').max(60),
   attributes: z.record(z.string(), z.string()).optional(),
   price: z.number().min(0).optional(),

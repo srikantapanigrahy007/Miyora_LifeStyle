@@ -2,15 +2,19 @@ const { OAuth2Client } = require('google-auth-library');
 const env = require('../config/env');
 const ApiError = require('../utils/ApiError');
 
-function getClient() {
+function getCallbackUrl(audience) {
+  return audience === 'seller' ? env.google.sellerCallbackUrl : env.google.callbackUrl;
+}
+
+function getClient(audience) {
   if (!env.google.clientId || !env.google.clientSecret) {
     throw new ApiError(500, 'Google OAuth is not configured on this server');
   }
-  return new OAuth2Client(env.google.clientId, env.google.clientSecret, env.google.callbackUrl);
+  return new OAuth2Client(env.google.clientId, env.google.clientSecret, getCallbackUrl(audience));
 }
 
-function generateAuthUrl(state) {
-  const client = getClient();
+function generateAuthUrl(state, audience) {
+  const client = getClient(audience);
   return client.generateAuthUrl({
     access_type: 'online',
     scope: ['openid', 'email', 'profile'],
@@ -22,12 +26,12 @@ function generateAuthUrl(state) {
 // Exchanges the authorization code for tokens, then cryptographically verifies the
 // ID token against Google's public keys and our own client ID (audience) — the
 // returned payload is trustworthy; nothing from the raw client request is used.
-async function exchangeCodeAndVerify(code) {
-  const client = getClient();
+async function exchangeCodeAndVerify(code, audience) {
+  const client = getClient(audience);
 
   let tokens;
   try {
-    ({ tokens } = await client.getToken({ code, redirect_uri: env.google.callbackUrl }));
+    ({ tokens } = await client.getToken({ code, redirect_uri: getCallbackUrl(audience) }));
   } catch (err) {
     throw new ApiError(401, 'Failed to exchange Google authorization code');
   }

@@ -14,4 +14,5 @@ export const queryKeys = {
   productReviews: (productId, params) => ['productReviews', productId, params],
   reviewEligibility: (productId) => ['reviewEligibility', productId],
   myReviews: (params) => ['myReviews', params],
+  reviewSummary: (productId, reviewCount) => ['reviewSummary', productId, reviewCount],
 };

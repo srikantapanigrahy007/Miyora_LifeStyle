@@ -1,8 +1,8 @@
 import { Truck, RotateCcw, ShieldCheck } from 'lucide-react';
 
 const items = [
-  { icon: Truck, title: 'Free shipping', desc: 'On orders over ₹1,999' },
-  { icon: RotateCcw, title: 'Easy returns', desc: '7-day return window' },
+  { icon: Truck, title: 'Free shipping', desc: 'On every order, no minimum' },
+  { icon: RotateCcw, title: 'Easy returns', desc: '7-day returns after delivery' },
   { icon: ShieldCheck, title: 'Secure checkout', desc: 'Your payments, protected' },
 ];
 

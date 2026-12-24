@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useLocation, useParams, Link } from 'react-router-dom';
-import { CheckCircle2, PackageCheck } from 'lucide-react';
-import { useOrder, useCancelOrder, useConfirmDelivery } from '../hooks/useOrders';
+import { CheckCircle2, PackageCheck, FileText } from 'lucide-react';
+import { useOrder, useCancelOrder, useConfirmDelivery, useRequestReturn } from '../hooks/useOrders';
 import Badge from '../components/common/Badge';
 import Button from '../components/common/Button';
 import ImageWithFallback from '../components/common/ImageWithFallback';
@@ -24,7 +24,19 @@ const PAYMENT_STATUS_TONE = { PENDING: 'warning', PAID: 'success', FAILED: 'dang
 // A multi-seller order can have each item at a different fulfillment stage even
 // while the order-level status above hasn't moved — this is set by the seller who
 // owns that item (see seller-panel's OrderDetailPage), not derived from it here.
-const ITEM_STATUS_TONE = { PLACED: 'neutral', PACKED: 'brand', SHIPPED: 'brand', DELIVERED: 'success' };
+const ITEM_STATUS_TONE = { PLACED: 'neutral', PACKED: 'brand', SHIPPED: 'brand', DELIVERED: 'success', CANCELLED: 'danger' };
+const RETURN_WINDOW_DAYS = 7;
+const REFUND_TEXT = {
+  PROCESSING: 'Your refund has been started. It usually reaches your account in 5-7 working days.',
+  PROCESSED: 'Your refund has been processed.',
+  FAILED: 'Your refund could not be completed yet. Our team will retry it shortly.',
+};
+const RETURN_TEXT = {
+  REQUESTED: 'Return requested. We will review it soon.',
+  APPROVED: 'Return approved. Please hand the items over when our courier arrives.',
+  REJECTED: 'Your return request was not approved.',
+  RECEIVED: 'We received your return. Your refund has been started.',
+};
 
 export default function OrderDetailPage() {
   const { id } = useParams();
@@ -32,8 +44,11 @@ export default function OrderDetailPage() {
   const { data: order, isLoading, isError, refetch } = useOrder(id);
   const cancelOrder = useCancelOrder();
   const confirmDelivery = useConfirmDelivery();
+  const requestReturn = useRequestReturn();
   const [cancelError, setCancelError] = useState('');
   const [confirmError, setConfirmError] = useState('');
+  const [returnReason, setReturnReason] = useState('');
+  const [returnError, setReturnError] = useState('');
 
   const justPlaced = Boolean(location.state?.justPlaced);
 
@@ -48,11 +63,24 @@ export default function OrderDetailPage() {
     );
   }
 
-  // A paid order can never be cancelled here — no refund processing exists yet, so
-  // offering a Cancel button that the backend would just reject would be misleading.
-  const canCancel = order.orderStatus === 'PLACED' && order.paymentStatus !== 'PAID';
-  const paidAndPlaced = order.orderStatus === 'PLACED' && order.paymentStatus === 'PAID';
+  const isPaid = order.paymentStatus === 'PAID';
+  const canCancelUnpaid = order.orderStatus === 'PLACED' && !isPaid;
+  const canCancelPaid =
+    isPaid &&
+    ['PLACED', 'CONFIRMED'].includes(order.orderStatus) &&
+    order.items.every((item) => item.itemStatus === 'PLACED') &&
+    ['NONE', 'FAILED'].includes(order.refundStatus || 'NONE');
+  const canCancel = canCancelUnpaid || canCancelPaid;
+  const paidButNotCancellable =
+    isPaid && !canCancelPaid && !['CANCELLED', 'DELIVERED', 'PAYMENT_REVIEW_REQUIRED'].includes(order.orderStatus);
   const isDelivered = Boolean(order.deliveryConfirmedAt);
+  const returnDeadline = isDelivered
+    ? new Date(new Date(order.deliveryConfirmedAt).getTime() + RETURN_WINDOW_DAYS * 24 * 60 * 60 * 1000)
+    : null;
+  const returnStatus = order.returnStatus || 'NONE';
+  const canRequestReturn = isPaid && isDelivered && returnStatus === 'NONE' && returnDeadline > new Date();
+  const refundStatus = order.refundStatus || 'NONE';
+  const hasInvoice = Boolean(order.razorpayPaymentId) && ['PAID', 'REFUNDED'].includes(order.paymentStatus);
   // Every seller has to report their own items delivered before the customer can
   // confirm — see server's confirmDelivery, which enforces this same rule; this
   // just decides whether to show the button at all.
@@ -61,9 +89,27 @@ export default function OrderDetailPage() {
 
   function handleCancel() {
     setCancelError('');
+    if (canCancelPaid && !window.confirm('Cancel this order? The full amount will be refunded to your original payment method.')) {
+      return;
+    }
     cancelOrder.mutate(
       { id: order._id, reason: 'Cancelled by customer' },
       { onError: (err) => setCancelError(err.response?.data?.message || 'Could not cancel this order.') }
+    );
+  }
+
+  function handleRequestReturn(event) {
+    event.preventDefault();
+    setReturnError('');
+    requestReturn.mutate(
+      { id: order._id, reason: returnReason },
+      {
+        onSuccess: () => setReturnReason(''),
+        onError: (err) => {
+          const details = err.response?.data?.details;
+          setReturnError(details?.[0]?.message || err.response?.data?.message || 'Could not request a return.');
+        },
+      }
     );
   }
 
@@ -205,6 +251,63 @@ export default function OrderDetailPage() {
             <p className="mt-3 truncate text-xs text-ink-soft">Payment ref: {order.razorpayPaymentId}</p>
           )}
 
+          {hasInvoice && (
+            <Button as={Link} to={`/orders/${order._id}/invoice`} variant="outline" size="sm" className="mt-4 w-full">
+              <FileText size={16} />
+              View Invoice
+            </Button>
+          )}
+
+          {refundStatus !== 'NONE' && (
+            <div className="mt-4 rounded-lg border border-line bg-white px-3 py-2 text-xs">
+              <p className="font-semibold text-ink">
+                Refund {refundStatus.toLowerCase()}
+                {order.refundAmount ? ` · ${formatCurrency(order.refundAmount)}` : ''}
+              </p>
+              <p className="mt-0.5 text-ink-soft">{REFUND_TEXT[refundStatus]}</p>
+            </div>
+          )}
+
+          {returnStatus !== 'NONE' && (
+            <div className="mt-4 rounded-lg border border-line bg-white px-3 py-2 text-xs">
+              <p className="font-semibold text-ink">Return {returnStatus.toLowerCase()}</p>
+              <p className="mt-0.5 text-ink-soft">{RETURN_TEXT[returnStatus]}</p>
+              {order.returnDecisionNote && <p className="mt-1 text-ink-soft">Note: {order.returnDecisionNote}</p>}
+            </div>
+          )}
+
+          {canRequestReturn && (
+            <form onSubmit={handleRequestReturn} className="mt-4 border-t border-line pt-4">
+              <label htmlFor="return-reason" className="text-xs font-semibold text-ink">
+                Request a return
+              </label>
+              <p className="mt-0.5 text-xs text-ink-soft">
+                Available until {returnDeadline.toLocaleDateString('en-IN')}. The whole order is returned and refunded.
+              </p>
+              <textarea
+                id="return-reason"
+                value={returnReason}
+                onChange={(e) => setReturnReason(e.target.value)}
+                rows={3}
+                maxLength={500}
+                placeholder="Tell us why you want to return this order"
+                className="mt-2 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm focus:border-brand-400 focus:outline-none"
+              />
+              {returnError && (
+                <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-700">{returnError}</p>
+              )}
+              <Button
+                type="submit"
+                variant="outline"
+                size="sm"
+                disabled={requestReturn.isPending || returnReason.trim().length < 5}
+                className="mt-2 w-full"
+              >
+                {requestReturn.isPending ? 'Submitting...' : 'Request Return'}
+              </Button>
+            </form>
+          )}
+
           {canConfirmDelivery && (
             <>
               {confirmError && (
@@ -237,12 +340,15 @@ export default function OrderDetailPage() {
               >
                 {cancelOrder.isPending ? 'Cancelling...' : 'Cancel Order'}
               </Button>
+              {canCancelPaid && (
+                <p className="mt-2 text-xs text-ink-soft">You&apos;ll get a full refund to your original payment method.</p>
+              )}
             </>
           )}
-          {paidAndPlaced && (
+          {paidButNotCancellable && (
             <p className="mt-4 text-xs text-ink-soft">
-              This order has already been paid, so it can&apos;t be cancelled automatically. Contact support if you
-              need help with it.
+              Some items have already been packed or shipped, so this order can&apos;t be cancelled now. You can request
+              a return within {RETURN_WINDOW_DAYS} days after you confirm delivery.
             </p>
           )}
           {order.orderStatus === 'PAYMENT_REVIEW_REQUIRED' && (

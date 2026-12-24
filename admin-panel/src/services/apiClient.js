@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { API_BASE_URL, AUTH_AUDIENCE } from '../constants/config';
 import { useAuthStore } from '../store/authStore';
+import { withRefreshLock } from '../utils/refreshLock';
 
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -32,7 +33,9 @@ apiClient.interceptors.response.use(
       originalRequest._retry = true;
       try {
         if (!refreshPromise) {
-          refreshPromise = apiClient.post('/auth/refresh-token', { audience: AUTH_AUDIENCE }).finally(() => {
+          refreshPromise = withRefreshLock(() =>
+            apiClient.post('/auth/refresh-token', { audience: AUTH_AUDIENCE })
+          ).finally(() => {
             refreshPromise = null;
           });
         }

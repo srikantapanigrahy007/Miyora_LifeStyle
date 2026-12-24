@@ -15,3 +15,6 @@ export const cancelOrder = ({ id, reason }) =>
 
 export const confirmDelivery = (id) =>
   apiClient.post(`/orders/${id}/confirm-delivery`).then((r) => r.data.data.order);
+
+export const requestReturn = ({ id, reason }) =>
+  apiClient.post(`/orders/${id}/return`, { reason }).then((r) => r.data.data.order);

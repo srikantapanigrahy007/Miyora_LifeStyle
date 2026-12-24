@@ -72,23 +72,25 @@ async function listInventory({ page, limit, search, category, status, seller } =
   const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
   const skip = (pageNum - 1) * limitNum;
 
+  const findProducts = () =>
+    Product.find(filter).sort({ name: 1 }).populate('brand', 'name').populate('category', 'name');
+
+  if (status) {
+    const rows = (await findProducts()).flatMap(flattenInventory).filter((row) => row.status === status);
+    const total = rows.length;
+    return {
+      items: rows.slice(skip, skip + limitNum),
+      pagination: { page: pageNum, limit: limitNum, total, totalPages: Math.max(1, Math.ceil(total / limitNum)) },
+    };
+  }
+
   const [products, total] = await Promise.all([
-    Product.find(filter)
-      .sort({ name: 1 })
-      .skip(skip)
-      .limit(limitNum)
-      .populate('brand', 'name')
-      .populate('category', 'name'),
+    findProducts().skip(skip).limit(limitNum),
     Product.countDocuments(filter),
   ]);
 
-  let items = products.flatMap(flattenInventory);
-  if (status) {
-    items = items.filter((row) => row.status === status);
-  }
-
   return {
-    items,
+    items: products.flatMap(flattenInventory),
     pagination: { page: pageNum, limit: limitNum, total, totalPages: Math.max(1, Math.ceil(total / limitNum)) },
   };
 }

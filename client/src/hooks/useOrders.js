@@ -24,8 +24,11 @@ export function useOrder(id) {
     // state instead of polling forever.
     refetchOnWindowFocus: true,
     refetchInterval: (query) => {
-      const status = query.state.data?.orderStatus;
-      if (!status || ['DELIVERED', 'CANCELLED'].includes(status)) return false;
+      const order = query.state.data;
+      if (!order) return false;
+      const waitingOnRefund = order.refundStatus === 'PROCESSING';
+      const waitingOnReturn = ['REQUESTED', 'APPROVED'].includes(order.returnStatus);
+      if (['DELIVERED', 'CANCELLED'].includes(order.orderStatus) && !waitingOnRefund && !waitingOnReturn) return false;
       return 15 * 1000;
     },
   });
@@ -63,6 +66,17 @@ export function useConfirmDelivery() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: orderService.confirmDelivery,
+    onSuccess: (order) => {
+      queryClient.setQueryData(queryKeys.order(order._id), order);
+      queryClient.invalidateQueries({ queryKey: ['orders'] });
+    },
+  });
+}
+
+export function useRequestReturn() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: orderService.requestReturn,
     onSuccess: (order) => {
       queryClient.setQueryData(queryKeys.order(order._id), order);
       queryClient.invalidateQueries({ queryKey: ['orders'] });

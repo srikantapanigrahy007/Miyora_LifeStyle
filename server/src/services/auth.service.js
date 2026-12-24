@@ -105,11 +105,15 @@ async function loginUser({ email, password, audience }) {
   return user;
 }
 
+const MAX_SESSIONS = 5;
+
 async function issueTokens(user) {
   const accessToken = generateAccessToken(user);
   const refreshToken = generateRefreshToken(user);
-  user.refreshTokenHash = hashToken(refreshToken);
-  await user.save({ validateBeforeSave: false });
+  await User.updateOne(
+    { _id: user._id },
+    { $push: { refreshTokenHashes: { $each: [hashToken(refreshToken)], $slice: -MAX_SESSIONS } } }
+  );
   return { accessToken, refreshToken };
 }
 
@@ -121,16 +125,11 @@ async function rotateRefreshToken(oldToken, audience) {
     throw new ApiError(401, 'Invalid or expired refresh token');
   }
 
-  const user = await User.findById(payload.sub).select('+refreshTokenHash');
-  if (!user || !user.refreshTokenHash) {
-    throw new ApiError(401, 'Invalid refresh token');
-  }
-
-  if (hashToken(oldToken) !== user.refreshTokenHash) {
-    // The presented refresh token doesn't match the last-issued one for this user —
-    // treat as possible theft/reuse and revoke the session rather than silently rotating.
-    user.refreshTokenHash = undefined;
-    await user.save({ validateBeforeSave: false });
+  // Each device keeps its own session (up to MAX_SESSIONS). An unknown token is just
+  // rejected; it never revokes the user's other sessions.
+  const oldHash = hashToken(oldToken);
+  const user = await User.findById(payload.sub).select('+refreshTokenHashes');
+  if (!user || !user.refreshTokenHashes.includes(oldHash)) {
     throw new ApiError(401, 'Invalid refresh token, please log in again');
   }
 
@@ -142,11 +141,32 @@ async function rotateRefreshToken(oldToken, audience) {
     throw new ApiError(401, 'Invalid or expired refresh token');
   }
 
-  return issueTokens(user);
+  const accessToken = generateAccessToken(user);
+  const refreshToken = generateRefreshToken(user);
+  const result = await User.updateOne(
+    { _id: user._id, refreshTokenHashes: oldHash },
+    { $set: { 'refreshTokenHashes.$': hashToken(refreshToken) } }
+  );
+  if (result.modifiedCount === 0) {
+    throw new ApiError(401, 'Invalid refresh token, please log in again');
+  }
+  return { accessToken, refreshToken };
 }
 
-async function logoutUser(userId) {
-  await User.findByIdAndUpdate(userId, { $unset: { refreshTokenHash: 1 } });
+async function logoutUser(userId, refreshToken) {
+  if (!refreshToken) return;
+  await User.updateOne({ _id: userId }, { $pull: { refreshTokenHashes: hashToken(refreshToken) } });
+}
+
+function secureAccountBeforeGoogleLink(user, emailVerified) {
+  if (!emailVerified) {
+    throw new ApiError(403, 'Your Google email address is not verified');
+  }
+  if (user.role === 'CUSTOMER' && user.authProvider === 'local' && !user.isEmailVerified) {
+    user.password = undefined;
+    user.refreshTokenHashes = [];
+    user.authProvider = 'google';
+  }
 }
 
 // googleProfile must already be a verified Google ID-token payload (see google.service.js) —
@@ -171,8 +191,7 @@ async function findOrCreateGoogleUser(googleProfile) {
     if (!user.isActive) {
       throw new ApiError(403, 'This account has been disabled');
     }
-    // Link the Google identity to the existing account. Never touch password or
-    // authProvider here — the user may still sign in with their original method.
+    secureAccountBeforeGoogleLink(user, emailVerified);
     user.googleId = googleId;
     if (emailVerified && !user.isEmailVerified) {
       user.isEmailVerified = true;
@@ -217,13 +236,26 @@ async function findSellerGoogleUser(googleProfile) {
   }
 
   let user = await User.findOne({ googleId });
+  let foundByEmail = false;
   if (!user) {
     user = await User.findOne({ email });
+    foundByEmail = Boolean(user);
   }
 
   if (user) {
     if (!user.isActive) {
       throw new ApiError(403, 'This account has been disabled');
+    }
+
+    if (!['SELLER', 'CUSTOMER'].includes(user.role)) {
+      throw new ApiError(403, 'This Google account is not linked to an authorized seller account.');
+    }
+
+    if (foundByEmail) {
+      secureAccountBeforeGoogleLink(user, emailVerified);
+      user.googleId = googleId;
+      if (emailVerified) user.isEmailVerified = true;
+      await user.save({ validateBeforeSave: false });
     }
 
     if (user.role === 'SELLER') {

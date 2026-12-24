@@ -15,7 +15,7 @@ const {
   rejectSellerApplicationSchema,
 } = require('../validators/adminUser.validator');
 const { updateInventorySchema } = require('../validators/inventory.validator');
-const { updateOrderStatusSchema } = require('../validators/order.validator');
+const { updateOrderStatusSchema, decideReturnSchema } = require('../validators/order.validator');
 
 const router = express.Router();
 
@@ -75,6 +75,16 @@ router.patch(
   validate(updateOrderStatusSchema),
   adminOrderController.updateStatus
 );
+router.post('/orders/:id/retry-stock', validateObjectIdParam('id'), adminOrderController.retryStock);
+router.post('/orders/:id/refund', validateObjectIdParam('id'), adminOrderController.refund);
+router.post('/orders/:id/refund-status', validateObjectIdParam('id'), adminOrderController.syncRefund);
+router.patch(
+  '/orders/:id/return',
+  validateObjectIdParam('id'),
+  validate(decideReturnSchema),
+  adminOrderController.decideReturn
+);
+router.post('/orders/:id/return-received', validateObjectIdParam('id'), adminOrderController.markReturnReceived);
 
 router.get('/reviews', adminReviewController.listReviews);
 router.patch('/reviews/:id/approve', validateObjectIdParam('id'), adminReviewController.approveReview);

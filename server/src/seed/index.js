@@ -38,6 +38,9 @@ async function upsertBrand(def) {
 async function upsertUser(def) {
   const existing = await User.findOne({ email: def.email });
   if (existing) return existing;
+  if (!def.password) {
+    throw new Error(`Set the seed password variable for ${def.email} (see .env.example)`);
+  }
   return User.create(def);
 }
 

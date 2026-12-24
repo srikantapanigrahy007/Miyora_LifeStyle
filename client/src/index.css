@@ -49,3 +49,26 @@ body {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+@media print {
+  header,
+  footer,
+  nav,
+  button,
+  .no-print {
+    display: none !important;
+  }
+
+  body {
+    background: #fff;
+  }
+
+  main {
+    padding: 0 !important;
+  }
+
+  .invoice-sheet {
+    border: none !important;
+    padding: 0 !important;
+  }
+}

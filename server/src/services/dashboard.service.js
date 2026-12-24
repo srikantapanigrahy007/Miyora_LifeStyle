@@ -35,7 +35,7 @@ async function getDashboard({ range } = {}) {
     Product.countDocuments({}),
     Order.countDocuments({}),
     // "Needs action" — paid but not yet moved past PLACED in fulfillment.
-    Order.countDocuments({ orderStatus: 'PLACED', paymentStatus: 'PAID' }),
+    Order.countDocuments({ orderStatus: { $in: ['PLACED', 'CONFIRMED'] }, paymentStatus: 'PAID' }),
     // Revenue is only ever counted from orders that actually captured payment —
     // never from PENDING/FAILED orders.
     Order.aggregate([

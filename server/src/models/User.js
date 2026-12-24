@@ -71,7 +71,7 @@ const userSchema = new mongoose.Schema(
     isActive: { type: Boolean, default: true },
     sellerApplication: { type: sellerApplicationSchema, default: null },
     addresses: [addressSchema],
-    refreshTokenHash: { type: String, select: false },
+    refreshTokenHashes: { type: [String], select: false, default: [] },
   },
   { timestamps: true }
 );

@@ -6,6 +6,7 @@ const {
   verifyPayment,
   cancelOrder,
   confirmDelivery,
+  requestReturn,
 } = require('../controllers/order.controller');
 const validate = require('../middleware/validate.middleware');
 const validateObjectIdParam = require('../middleware/validateObjectId.middleware');
@@ -13,6 +14,7 @@ const {
   createPaymentSchema,
   verifyPaymentSchema,
   cancelOrderSchema,
+  requestReturnSchema,
 } = require('../validators/order.validator');
 const { protect, authorize } = require('../middleware/auth.middleware');
 const { authLimiter } = require('../middleware/rateLimiter.middleware');
@@ -31,5 +33,6 @@ router.get('/', listOrders);
 router.get('/:id', validateObjectIdParam('id'), getOrder);
 router.post('/:id/cancel', validateObjectIdParam('id'), validate(cancelOrderSchema), cancelOrder);
 router.post('/:id/confirm-delivery', validateObjectIdParam('id'), confirmDelivery);
+router.post('/:id/return', validateObjectIdParam('id'), validate(requestReturnSchema), requestReturn);
 
 module.exports = router;

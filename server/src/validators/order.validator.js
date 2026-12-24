@@ -20,4 +20,20 @@ const cancelOrderSchema = z.object({
   reason: z.string().trim().max(300).optional(),
 });
 
-module.exports = { createPaymentSchema, verifyPaymentSchema, cancelOrderSchema, updateOrderStatusSchema };
+const requestReturnSchema = z.object({
+  reason: z.string().trim().min(5, 'Please tell us why you want to return this order').max(500),
+});
+
+const decideReturnSchema = z.object({
+  decision: z.enum(['APPROVE', 'REJECT']),
+  note: z.string().trim().max(300).optional(),
+});
+
+module.exports = {
+  createPaymentSchema,
+  verifyPaymentSchema,
+  cancelOrderSchema,
+  updateOrderStatusSchema,
+  requestReturnSchema,
+  decideReturnSchema,
+};

@@ -9,17 +9,19 @@ const routesV1 = require('./routes');
 const { notFound, errorHandler } = require('./middleware/error.middleware');
 const { generalLimiter } = require('./middleware/rateLimiter.middleware');
 const sanitizeRequest = require('./middleware/sanitize.middleware');
+const { razorpayWebhook } = require('./controllers/webhook.controller');
 
 const app = express();
 
-// Render (and most single-hop PaaS platforms) put exactly one reverse proxy in
-// front of this app, which sets X-Forwarded-For/X-Forwarded-Proto. Without this,
+// Render puts one reverse proxy in front of this app. When the frontends proxy /api
+// through a Vercel rewrite there is a second hop, so set TRUST_PROXY_HOPS=2 on Render
+// then; otherwise every user would share Vercel's IP for rate limiting. Without this,
 // express-rate-limit v8 throws a validation error the moment it sees an
 // X-Forwarded-For header on a request (ERR_ERL_UNEXPECTED_X_FORWARDED_FOR — a
 // safeguard against trivially spoofing your way around rate limits), and
 // req.secure / the `secure` cookie flag can't correctly detect HTTPS behind the
 // proxy either. Harmless in local dev, where no such header is ever present.
-app.set('trust proxy', 1);
+app.set('trust proxy', env.trustProxyHops);
 
 app.use(helmet());
 
@@ -47,6 +49,7 @@ app.use(
     credentials: true,
   })
 );
+app.post('/api/v1/webhooks/razorpay', express.raw({ type: 'application/json', limit: '100kb' }), razorpayWebhook);
 app.use(express.json({ limit: '10kb' }));
 app.use(express.urlencoded({ extended: true, limit: '10kb' }));
 app.use(cookieParser());

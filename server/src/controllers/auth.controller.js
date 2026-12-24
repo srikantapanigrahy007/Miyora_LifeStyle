@@ -84,7 +84,7 @@ const refreshToken = catchAsync(async (req, res) => {
 });
 
 const logout = catchAsync(async (req, res) => {
-  await authService.logoutUser(req.user._id);
+  await authService.logoutUser(req.user._id, req.cookies[REFRESH_TOKEN_COOKIE]);
   res.clearCookie(REFRESH_TOKEN_COOKIE, { path: REFRESH_TOKEN_COOKIE_PATH });
   res.status(200).json({ success: true, message: 'Logged out successfully' });
 });
@@ -103,7 +103,7 @@ const googleAuthRedirect = catchAsync(async (req, res) => {
   const state = generateState();
   res.cookie(GOOGLE_STATE_COOKIE, state, getStateCookieOptions());
   res.cookie(GOOGLE_AUDIENCE_COOKIE, audience, getStateCookieOptions());
-  res.redirect(googleService.generateAuthUrl(state));
+  res.redirect(googleService.generateAuthUrl(state, audience));
 });
 
 // This endpoint is reached by a top-level browser navigation (Google redirects the
@@ -133,7 +133,7 @@ const googleAuthCallback = catchAsync(async (req, res) => {
 
   let payload;
   try {
-    payload = await googleService.exchangeCodeAndVerify(code);
+    payload = await googleService.exchangeCodeAndVerify(code, audience);
   } catch (err) {
     return redirectWithError('verification_failed');
   }

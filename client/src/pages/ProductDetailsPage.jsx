@@ -6,6 +6,7 @@ import ProductGallery from '../components/product/ProductGallery';
 import VariantSelector from '../components/product/VariantSelector';
 import RelatedProducts from '../components/product/RelatedProducts';
 import ProductReviewsSection from '../components/review/ProductReviewsSection';
+import ReviewSummary from '../components/ai/ReviewSummary';
 import PriceTag from '../components/common/PriceTag';
 import StarRating from '../components/common/StarRating';
 import Badge from '../components/common/Badge';
@@ -239,6 +240,7 @@ export default function ProductDetailsPage() {
         </div>
       </div>
 
+      <ReviewSummary product={product} />
       <ProductReviewsSection product={product} />
 
       <RelatedProducts categoryId={product.category?._id} excludeProductId={product._id} />

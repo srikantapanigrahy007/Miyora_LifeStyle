@@ -40,12 +40,11 @@ const brands = [
   { name: 'PulseFit', slug: 'pulsefit', description: 'Performance gear for an active lifestyle.', website: 'https://pulsefit.example.com' },
 ];
 
-// Fixed, clearly-fake local-only dev credentials — never used outside this seed script.
 const users = [
-  { name: 'Miyora Admin', email: 'admin@miyora.dev', password: 'DevAdmin@123', role: 'ADMIN', isEmailVerified: true },
-  { name: 'Aarav Textiles', email: 'seller.fashion@miyora.dev', password: 'DevSeller@123', role: 'SELLER', isEmailVerified: true },
-  { name: 'Voltix Home Store', email: 'seller.electronics@miyora.dev', password: 'DevSeller@123', role: 'SELLER', isEmailVerified: true },
-  { name: 'Dev Customer', email: 'customer@miyora.dev', password: 'DevCustomer@123', role: 'CUSTOMER', isEmailVerified: true },
+  { name: 'Miyora Admin', email: 'admin@miyora.dev', password: process.env.SEED_ADMIN_PASSWORD, role: 'ADMIN', isEmailVerified: true },
+  { name: 'Aarav Textiles', email: 'seller.fashion@miyora.dev', password: process.env.SEED_SELLER_FASHION_PASSWORD, role: 'SELLER', isEmailVerified: true },
+  { name: 'Voltix Home Store', email: 'seller.electronics@miyora.dev', password: process.env.SEED_SELLER_ELECTRONICS_PASSWORD, role: 'SELLER', isEmailVerified: true },
+  { name: 'Dev Customer', email: 'customer@miyora.dev', password: process.env.SEED_CUSTOMER_PASSWORD, role: 'CUSTOMER', isEmailVerified: true },
 ];
 
 const img = (seed) => [{ url: `https://picsum.photos/seed/miyora-${seed}/800/800` }];

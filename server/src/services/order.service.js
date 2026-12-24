@@ -8,7 +8,11 @@ const env = require('../config/env');
 const logger = require('../utils/logger');
 const ApiError = require('../utils/ApiError');
 const isValidObjectId = require('../utils/isValidObjectId');
-const { CUSTOMER_CANCELLABLE_STATUSES } = require('../constants/order.constants');
+const {
+  CUSTOMER_CANCELLABLE_STATUSES,
+  RETURN_WINDOW_DAYS,
+  ORDER_STATUS_FLOW,
+} = require('../constants/order.constants');
 
 // No shipping-provider/tax-engine integration in this phase — flat free shipping is
 // an intentional placeholder, not a real shipping calculation.
@@ -96,6 +100,7 @@ async function buildOrderItemsFromCart(userId) {
       quantity: item.quantity,
       unitPrice,
       subtotal: lineSubtotal,
+      stockDeducted: false,
     });
   });
 
@@ -209,35 +214,64 @@ async function decrementBaseStock(productId, quantity) {
 }
 
 // No multi-document transactions (the local MongoDB is a standalone instance, not a
-// replica set) — each line item is decremented with its own atomic, stock-guarded
-// update instead ($inc gated by a stock >= quantity filter, so it can never drive
-// stock negative). This cannot fully close the narrow race between payment-order
-// creation and verification (stock can still run out in that window); what it CAN
-// guarantee is that the order never falsely claims to be fully decremented when it
-// isn't. `stockDecremented` is only set true when EVERY line succeeded — the caller
-// (verifyPayment) is responsible for flagging the order for review when it doesn't,
-// rather than silently treating a short-stock order as fully fulfilled.
-async function decrementStockForOrder(order) {
-  if (order.stockDecremented) return { allSucceeded: true };
+// replica set). Each line item is claimed on the order first (stockDeducted false ->
+// true) and only then decremented with its own stock-guarded $inc, so two concurrent
+// callers can never deduct the same item twice. If the product is short, the claim
+// is released again so "Retry stock" can try that item later.
+async function deductItemStock(order, index) {
+  const item = order.items[index];
+  const path = `items.${index}.stockDeducted`;
+  const claim = await Order.updateOne({ _id: order._id, [path]: { $ne: true } }, { $set: { [path]: true } });
+  if (claim.modifiedCount === 0) return true;
 
-  const results = [];
-  // eslint-disable-next-line no-restricted-syntax
-  for (const item of order.items) {
-    // eslint-disable-next-line no-await-in-loop
-    const ok = item.variantId
-      ? await decrementVariantStock(item.product, item.variantId, item.quantity)
-      : await decrementBaseStock(item.product, item.quantity);
-    results.push(ok);
-    if (!ok) {
-      logger.warn(
-        `Stock short at fulfillment for order ${order.orderNumber}: product ${item.product} requested ${item.quantity}`
-      );
-    }
+  const ok = item.variantId
+    ? await decrementVariantStock(item.product, item.variantId, item.quantity)
+    : await decrementBaseStock(item.product, item.quantity);
+  if (!ok) {
+    await Order.updateOne({ _id: order._id }, { $set: { [path]: false } });
+    logger.warn(`Stock short for order ${order.orderNumber}: product ${item.product} requested ${item.quantity}`);
   }
+  return ok;
+}
 
-  const allSucceeded = results.every(Boolean);
-  order.stockDecremented = allSucceeded;
-  return { allSucceeded };
+async function deductStockForOrder(order) {
+  const shortItems = [];
+  for (let index = 0; index < order.items.length; index += 1) {
+    const ok = await deductItemStock(order, index);
+    if (!ok) shortItems.push(order.items[index]);
+  }
+  const allSucceeded = shortItems.length === 0;
+  await Order.updateOne({ _id: order._id }, { $set: { stockDecremented: allSucceeded } });
+  return { allSucceeded, shortItems };
+}
+
+async function restockItem(order, index) {
+  const item = order.items[index];
+  const path = `items.${index}.stockDeducted`;
+  const claim = await Order.updateOne(
+    {
+      _id: order._id,
+      $or: [{ [path]: true }, { [path]: { $exists: false }, stockDecremented: true }],
+    },
+    { $set: { [path]: false } }
+  );
+  if (claim.modifiedCount === 0) return;
+
+  if (item.variantId) {
+    await Product.updateOne(
+      { _id: item.product, 'variants._id': item.variantId },
+      { $inc: { 'variants.$.stock': item.quantity, stock: item.quantity } }
+    );
+  } else {
+    await Product.updateOne({ _id: item.product }, { $inc: { stock: item.quantity } });
+  }
+}
+
+async function restockOrder(order) {
+  for (let index = 0; index < order.items.length; index += 1) {
+    await restockItem(order, index);
+  }
+  await Order.updateOne({ _id: order._id }, { $set: { stockDecremented: false } });
 }
 
 async function clearPurchasedCartItems(userId, orderItems) {
@@ -248,14 +282,39 @@ async function clearPurchasedCartItems(userId, orderItems) {
   await Cart.updateOne({ user: userId }, { $pull: { items: { $or: pullConditions } } });
 }
 
+async function markOrderPaid(orderId, paymentDetails) {
+  const order = await Order.findOneAndUpdate(
+    { _id: orderId, paymentStatus: { $ne: 'PAID' } },
+    { $set: { ...paymentDetails, paymentStatus: 'PAID' } },
+    { returnDocument: 'after' }
+  );
+  if (!order) return null;
+
+  if (order.orderStatus === 'CANCELLED') {
+    return Order.findByIdAndUpdate(
+      order._id,
+      { $set: { orderStatus: 'PAYMENT_REVIEW_REQUIRED' } },
+      { returnDocument: 'after' }
+    );
+  }
+
+  const { allSucceeded } = await deductStockForOrder(order);
+  const updated = await Order.findByIdAndUpdate(
+    order._id,
+    { $set: { orderStatus: allSucceeded ? 'CONFIRMED' : 'PAYMENT_REVIEW_REQUIRED' } },
+    { returnDocument: 'after' }
+  );
+  await clearPurchasedCartItems(order.user, order.items);
+
+  return updated;
+}
+
 async function verifyPayment(userId, { razorpayOrderId, razorpayPaymentId, razorpaySignature }) {
   const order = await Order.findOne({ razorpayOrderId, user: userId });
   if (!order) {
     throw new ApiError(404, 'Order not found');
   }
 
-  // Idempotent replay — payment already confirmed, don't reprocess (no double
-  // stock decrement, no duplicate order).
   if (order.paymentStatus === 'PAID') {
     return serializeOrder(order);
   }
@@ -264,45 +323,132 @@ async function verifyPayment(userId, { razorpayOrderId, razorpayPaymentId, razor
     throw new ApiError(500, 'Payments are not configured on this server');
   }
 
-  const signatureValid = isValidSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature);
-  if (!signatureValid) {
-    order.paymentStatus = 'FAILED';
-    await order.save();
+  if (!isValidSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature)) {
+    await Order.updateOne({ _id: order._id, paymentStatus: { $ne: 'PAID' } }, { $set: { paymentStatus: 'FAILED' } });
     throw new ApiError(400, 'Payment verification failed');
   }
 
-  order.paymentStatus = 'PAID';
-  order.razorpayPaymentId = razorpayPaymentId;
-  order.razorpaySignature = razorpaySignature;
+  const paid = await markOrderPaid(order._id, { razorpayPaymentId, razorpaySignature });
+  return serializeOrder(paid || (await Order.findById(order._id)));
+}
 
+async function handleCapturedPayment({ order_id: razorpayOrderId, id: razorpayPaymentId, amount }) {
+  const order = await Order.findOne({ razorpayOrderId });
+  if (!order) return;
+  if (amount !== Math.round(order.totalAmount * 100)) {
+    logger.warn(`Webhook amount mismatch for order ${order.orderNumber}`);
+    return;
+  }
+  await markOrderPaid(order._id, { razorpayPaymentId });
+}
+
+async function handleRefundEvent(event, { id: refundId, payment_id: razorpayPaymentId, amount }) {
+  if (event === 'refund.processed') {
+    await Order.updateOne(
+      { razorpayPaymentId, refundStatus: { $ne: 'PROCESSED' } },
+      {
+        $set: {
+          refundId,
+          refundAmount: amount / 100,
+          refundStatus: 'PROCESSED',
+          paymentStatus: 'REFUNDED',
+          refundedAt: new Date(),
+        },
+      }
+    );
+  }
+  if (event === 'refund.failed') {
+    await Order.updateOne({ razorpayPaymentId, refundStatus: 'PROCESSING' }, { $set: { refundId, refundStatus: 'FAILED' } });
+  }
+}
+
+function getRefundStatusFields(refund) {
+  if (refund.status === 'processed') {
+    return { refundStatus: 'PROCESSED', paymentStatus: 'REFUNDED', refundedAt: new Date() };
+  }
+  if (refund.status === 'failed') {
+    return { refundStatus: 'FAILED' };
+  }
+  return { refundStatus: 'PROCESSING' };
+}
+
+const NOT_REFUNDED_YET = { $nin: ['PROCESSING', 'PROCESSED'] };
+const ALL_ITEMS_PLACED = { $not: { $elemMatch: { itemStatus: { $ne: 'PLACED' } } } };
+
+function buildRefundClaim(orderId, mode, options) {
+  const now = new Date();
+  const cancelFields = {
+    orderStatus: 'CANCELLED',
+    cancelledAt: now,
+    cancelReason: options.reason || '',
+    'items.$[].itemStatus': 'CANCELLED',
+  };
+
+  if (mode === 'CUSTOMER_CANCEL') {
+    return {
+      filter: {
+        _id: orderId,
+        user: options.userId,
+        paymentStatus: 'PAID',
+        refundStatus: NOT_REFUNDED_YET,
+        orderStatus: { $in: ['PLACED', 'CONFIRMED'] },
+        items: ALL_ITEMS_PLACED,
+      },
+      update: { ...cancelFields, refundStatus: 'PROCESSING' },
+    };
+  }
+  if (mode === 'ADMIN_REVIEW') {
+    return {
+      filter: {
+        _id: orderId,
+        paymentStatus: 'PAID',
+        refundStatus: NOT_REFUNDED_YET,
+        orderStatus: 'PAYMENT_REVIEW_REQUIRED',
+      },
+      update: {
+        ...cancelFields,
+        cancelReason: options.reason || 'Refunded by admin after payment review',
+        refundStatus: 'PROCESSING',
+      },
+    };
+  }
+  if (mode === 'RETURN') {
+    return {
+      filter: { _id: orderId, paymentStatus: 'PAID', refundStatus: NOT_REFUNDED_YET, returnStatus: 'APPROVED' },
+      update: { returnStatus: 'RECEIVED', returnReceivedAt: now, refundStatus: 'PROCESSING' },
+    };
+  }
+  return {
+    filter: { _id: orderId, paymentStatus: 'PAID', refundStatus: 'FAILED' },
+    update: { refundStatus: 'PROCESSING' },
+  };
+}
+
+// The one refund path for customer cancellation, admin payment review, returns and
+// retries. The atomic claim (refundStatus not PROCESSING/PROCESSED) means two clicks
+// can never both reach Razorpay; Razorpay itself also rejects refunding more than
+// the captured amount.
+async function refundOrder(orderId, mode, options = {}) {
+  const { filter, update } = buildRefundClaim(orderId, mode, options);
+  const order = await Order.findOneAndUpdate(filter, { $set: update }, { returnDocument: 'after' });
+  if (!order) return null;
+
+  await restockOrder(order);
+
+  let fields;
   try {
-    await order.save();
+    const refund = await getRazorpayClient().payments.refund(order.razorpayPaymentId, {
+      amount: Math.round(order.totalAmount * 100),
+      speed: 'normal',
+      notes: { orderNumber: order.orderNumber },
+    });
+    fields = { refundId: refund.id, refundAmount: refund.amount / 100, ...getRefundStatusFields(refund) };
   } catch (err) {
-    // A concurrent duplicate verification request won the race and already saved
-    // this same razorpayPaymentId (unique index) — return that result instead of
-    // erroring or double-processing.
-    if (err.code === 11000) {
-      const existing = await Order.findOne({ razorpayOrderId });
-      return serializeOrder(existing);
-    }
-    throw err;
+    logger.error(`Refund failed for order ${order.orderNumber}:`, { statusCode: err.statusCode, error: err.error });
+    fields = { refundStatus: 'FAILED' };
   }
 
-  const { allSucceeded } = await decrementStockForOrder(order);
-  if (!allSucceeded) {
-    // Payment is genuinely captured — we do not lie about that — but fulfillment
-    // could not be fully completed. No fake refund, no automatic promise to the
-    // customer: this only marks the order for manual review. See
-    // decrementStockForOrder's comment and order.constants.js for the rationale.
-    order.orderStatus = 'PAYMENT_REVIEW_REQUIRED';
-  }
-  await order.save();
-
-  // The customer paid for the full order regardless of the fulfillment outcome
-  // above, so the purchased items still leave their cart either way.
-  await clearPurchasedCartItems(userId, order.items);
-
-  return serializeOrder(order);
+  return Order.findByIdAndUpdate(order._id, { $set: fields }, { returnDocument: 'after' });
 }
 
 async function cancelOrder(userId, orderId, reason) {
@@ -315,15 +461,18 @@ async function cancelOrder(userId, orderId, reason) {
     return serializeOrder(order);
   }
 
-  // No Razorpay refund processing exists yet (a separate future phase), so a paid
-  // order must never be cancellable — cancelling would silently strand the
-  // customer's money with no refund and no order. This check runs before the
-  // orderStatus check below on purpose: payment status is the hard safety gate,
-  // regardless of what orderStatus the order happens to be in.
   if (order.paymentStatus === 'PAID') {
+    const refunded = await refundOrder(order._id, 'CUSTOMER_CANCEL', {
+      userId,
+      reason: reason || 'Cancelled by customer',
+    });
+    if (refunded) return serializeOrder(refunded);
+
+    const latest = await Order.findById(order._id);
+    if (latest.orderStatus === 'CANCELLED') return serializeOrder(latest);
     throw new ApiError(
       409,
-      'This order has already been paid and cannot be cancelled automatically. Refund processing is not available yet — please contact support.'
+      'This order can no longer be cancelled because some items have already been packed or shipped. You can request a return after delivery.'
     );
   }
 
@@ -332,14 +481,41 @@ async function cancelOrder(userId, orderId, reason) {
   }
 
   // paymentStatus is guaranteed PENDING or FAILED here, so stock was never
-  // decremented for this order (decrementStockForOrder only ever runs on the PAID
-  // path in verifyPayment) — nothing to restock.
+  // decremented for this order — nothing to restock.
   order.orderStatus = 'CANCELLED';
   order.cancelledAt = new Date();
   order.cancelReason = reason || '';
   await order.save();
 
   return serializeOrder(order);
+}
+
+async function requestReturn(userId, orderId, reason) {
+  const windowStart = new Date(Date.now() - RETURN_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  const order = await Order.findOneAndUpdate(
+    {
+      _id: orderId,
+      user: userId,
+      paymentStatus: 'PAID',
+      deliveryConfirmedAt: { $gte: windowStart },
+      returnStatus: { $nin: ['REQUESTED', 'APPROVED', 'REJECTED', 'RECEIVED'] },
+    },
+    { $set: { returnStatus: 'REQUESTED', returnReason: reason, returnRequestedAt: new Date() } },
+    { returnDocument: 'after' }
+  );
+  if (order) return serializeOrder(order);
+
+  const existing = await Order.findOne({ _id: orderId, user: userId });
+  if (!existing) {
+    throw new ApiError(404, 'Order not found');
+  }
+  if (existing.returnStatus && existing.returnStatus !== 'NONE') {
+    throw new ApiError(409, 'A return has already been requested for this order');
+  }
+  if (!existing.deliveryConfirmedAt) {
+    throw new ApiError(409, 'You can request a return only after confirming delivery');
+  }
+  throw new ApiError(409, `The ${RETURN_WINDOW_DAYS}-day return window for this order has ended`);
 }
 
 // The customer's own acknowledgement that they actually received their order —
@@ -421,6 +597,8 @@ function serializeOrderSummary(order) {
     // stages, so this is deduped across all items, not a single value.
     itemStatuses: [...new Set(order.items.map((item) => item.itemStatus))],
     deliveryConfirmedAt: order.deliveryConfirmedAt || null,
+    refundStatus: order.refundStatus || 'NONE',
+    returnStatus: order.returnStatus || 'NONE',
   };
 }
 
@@ -447,6 +625,7 @@ function serializeOrder(order) {
       unitPrice: item.unitPrice,
       subtotal: item.subtotal,
       itemStatus: item.itemStatus,
+      stockDeducted: item.stockDeducted === true,
     })),
     shippingAddress: order.shippingAddress,
     subtotal: order.subtotal,
@@ -463,6 +642,16 @@ function serializeOrder(order) {
     cancelledAt: order.cancelledAt || null,
     cancelReason: order.cancelReason || '',
     deliveryConfirmedAt: order.deliveryConfirmedAt || null,
+    refundId: order.refundId || '',
+    refundStatus: order.refundStatus || 'NONE',
+    refundAmount: order.refundAmount || 0,
+    refundedAt: order.refundedAt || null,
+    returnStatus: order.returnStatus || 'NONE',
+    returnReason: order.returnReason || '',
+    returnRequestedAt: order.returnRequestedAt || null,
+    returnDecisionNote: order.returnDecisionNote || '',
+    returnDecidedAt: order.returnDecidedAt || null,
+    returnReceivedAt: order.returnReceivedAt || null,
   };
 }
 
@@ -479,6 +668,8 @@ function serializeAdminOrderSummary(order) {
     totalAmount: order.totalAmount,
     paymentStatus: order.paymentStatus,
     orderStatus: order.orderStatus,
+    refundStatus: order.refundStatus || 'NONE',
+    returnStatus: order.returnStatus || 'NONE',
     createdAt: order.createdAt,
     itemCount: order.items.reduce((sum, item) => sum + item.quantity, 0),
   };
@@ -487,10 +678,12 @@ function serializeAdminOrderSummary(order) {
 // Platform-wide order listing (across all customers) — the customer-facing
 // getOrders() above stays scoped to a single user; this is intentionally separate
 // rather than a shared function with a bypassable "admin mode" flag.
-async function getAdminOrders({ page, limit, search, orderStatus, paymentStatus, from, to } = {}) {
+async function getAdminOrders({ page, limit, search, orderStatus, paymentStatus, returnStatus, refundStatus, from, to } = {}) {
   const filter = {};
   if (orderStatus) filter.orderStatus = orderStatus;
   if (paymentStatus) filter.paymentStatus = paymentStatus;
+  if (returnStatus) filter.returnStatus = returnStatus;
+  if (refundStatus) filter.refundStatus = refundStatus;
   if (from || to) {
     filter.createdAt = {};
     if (from) filter.createdAt.$gte = new Date(from);
@@ -530,10 +723,9 @@ async function getAdminOrderById(orderId) {
   };
 }
 
-// Fulfillment-status transitions an admin can make. Deliberately narrow and
-// separate from the customer-facing cancelOrder — this never touches
-// payment/stock/refund state, and it enforces the exact same "a paid order can't
-// be cancelled without real refund processing" rule the customer path enforces.
+// Fulfillment-status transitions an admin can make. Statuses only move forward along
+// ORDER_STATUS_FLOW (skipping ahead is fine). Cancelling a paid order goes through
+// refundOrder instead, so this never touches payment, stock or refund state.
 const ADMIN_SETTABLE_STATUSES = ['CONFIRMED', 'PACKED', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'];
 
 async function updateOrderStatusByAdmin(orderId, nextStatus) {
@@ -552,29 +744,159 @@ async function updateOrderStatusByAdmin(orderId, nextStatus) {
     throw new ApiError(409, 'This order is already cancelled');
   }
   if (nextStatus === 'CANCELLED' && order.paymentStatus === 'PAID') {
-    throw new ApiError(409, 'Paid orders cannot be cancelled here — refund processing is not implemented yet');
+    throw new ApiError(409, 'Paid orders are cancelled by the customer with an automatic refund, or refunded from payment review');
   }
   if (nextStatus !== 'CANCELLED' && order.paymentStatus !== 'PAID') {
     throw new ApiError(409, 'Only paid orders can be moved through fulfillment statuses');
   }
-
-  order.orderStatus = nextStatus;
-  if (nextStatus === 'CANCELLED') {
-    order.cancelledAt = new Date();
-    order.cancelReason = 'Cancelled by admin';
+  if (
+    nextStatus !== 'CANCELLED' &&
+    ORDER_STATUS_FLOW.indexOf(nextStatus) <= ORDER_STATUS_FLOW.indexOf(order.orderStatus)
+  ) {
+    throw new ApiError(
+      409,
+      `Order status can only move forward. It is already ${order.orderStatus.replace(/_/g, ' ')}.`
+    );
   }
-  await order.save();
-  return serializeOrder(order);
+
+  const update = { orderStatus: nextStatus };
+  if (nextStatus === 'CANCELLED') {
+    update.cancelledAt = new Date();
+    update.cancelReason = 'Cancelled by admin';
+  }
+  const updated = await Order.findOneAndUpdate(
+    { _id: order._id, orderStatus: order.orderStatus, paymentStatus: order.paymentStatus },
+    { $set: update },
+    { returnDocument: 'after' }
+  );
+  if (!updated) {
+    throw new ApiError(409, 'This order was changed by someone else. Please refresh and try again.');
+  }
+  return serializeOrder(updated);
+}
+
+async function retryStockByAdmin(orderId) {
+  const order = await Order.findById(orderId);
+  if (!order) {
+    throw new ApiError(404, 'Order not found');
+  }
+  if (order.orderStatus !== 'PAYMENT_REVIEW_REQUIRED') {
+    throw new ApiError(409, 'Retry stock is only available for orders in payment review');
+  }
+  if (order.cancelledAt) {
+    throw new ApiError(409, 'This order was cancelled before the payment arrived. Refund it instead.');
+  }
+  if (order.items.some((item) => typeof item.stockDeducted !== 'boolean')) {
+    throw new ApiError(409, 'This order was placed before per-item stock tracking existed. Please resolve it manually.');
+  }
+
+  const { allSucceeded, shortItems } = await deductStockForOrder(order);
+  const updated = allSucceeded
+    ? await Order.findOneAndUpdate(
+        { _id: order._id, orderStatus: 'PAYMENT_REVIEW_REQUIRED' },
+        { $set: { orderStatus: 'CONFIRMED' } },
+        { returnDocument: 'after' }
+      )
+    : null;
+
+  return {
+    order: serializeOrder(updated || (await Order.findById(order._id))),
+    shortItems: shortItems.map((item) => ({ productName: item.productName, sku: item.sku, quantity: item.quantity })),
+  };
+}
+
+async function refundOrderByAdmin(orderId) {
+  const order = await Order.findById(orderId);
+  if (!order) {
+    throw new ApiError(404, 'Order not found');
+  }
+  if (order.paymentStatus !== 'PAID') {
+    throw new ApiError(409, 'Only paid orders can be refunded');
+  }
+
+  let mode = null;
+  if (order.refundStatus === 'FAILED') mode = 'RETRY';
+  else if (order.orderStatus === 'PAYMENT_REVIEW_REQUIRED') mode = 'ADMIN_REVIEW';
+  if (!mode) {
+    throw new ApiError(409, 'A refund is only available for orders in payment review or with a failed refund');
+  }
+
+  const refunded = await refundOrder(order._id, mode);
+  if (!refunded) {
+    throw new ApiError(409, 'A refund for this order is already in progress');
+  }
+  return serializeOrder(refunded);
+}
+
+async function syncRefundStatusByAdmin(orderId) {
+  const order = await Order.findById(orderId);
+  if (!order) {
+    throw new ApiError(404, 'Order not found');
+  }
+  if (order.refundStatus !== 'PROCESSING' || !order.refundId) {
+    throw new ApiError(409, 'There is no refund in progress for this order');
+  }
+
+  let refund;
+  try {
+    refund = await getRazorpayClient().payments.fetchRefund(order.razorpayPaymentId, order.refundId);
+  } catch (err) {
+    logger.error(`Refund status check failed for order ${order.orderNumber}:`, { statusCode: err.statusCode, error: err.error });
+    throw new ApiError(502, 'Could not reach Razorpay. Please try again.');
+  }
+
+  const updated = await Order.findOneAndUpdate(
+    { _id: order._id, refundStatus: 'PROCESSING' },
+    { $set: getRefundStatusFields(refund) },
+    { returnDocument: 'after' }
+  );
+  return serializeOrder(updated || (await Order.findById(order._id)));
+}
+
+async function decideReturnByAdmin(orderId, { decision, note }) {
+  const nextStatus = decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+  const updated = await Order.findOneAndUpdate(
+    { _id: orderId, returnStatus: 'REQUESTED' },
+    { $set: { returnStatus: nextStatus, returnDecisionNote: note || '', returnDecidedAt: new Date() } },
+    { returnDocument: 'after' }
+  );
+  if (updated) return serializeOrder(updated);
+
+  const existing = await Order.findById(orderId);
+  if (!existing) {
+    throw new ApiError(404, 'Order not found');
+  }
+  throw new ApiError(409, 'There is no pending return request for this order');
+}
+
+async function markReturnReceivedByAdmin(orderId) {
+  const refunded = await refundOrder(orderId, 'RETURN');
+  if (refunded) return serializeOrder(refunded);
+
+  const existing = await Order.findById(orderId);
+  if (!existing) {
+    throw new ApiError(404, 'Order not found');
+  }
+  throw new ApiError(409, 'Only an approved return can be marked as received');
 }
 
 module.exports = {
   createPaymentOrder,
   verifyPayment,
+  handleCapturedPayment,
+  handleRefundEvent,
+  markOrderPaid,
   cancelOrder,
+  requestReturn,
   confirmDelivery,
   getOrders,
   getOrderById,
   getAdminOrders,
   getAdminOrderById,
   updateOrderStatusByAdmin,
+  retryStockByAdmin,
+  refundOrderByAdmin,
+  syncRefundStatusByAdmin,
+  decideReturnByAdmin,
+  markReturnReceivedByAdmin,
 };
