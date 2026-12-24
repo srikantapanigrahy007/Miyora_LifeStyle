@@ -295,4 +295,4 @@ async function deleteProduct(id, requestingUser) {
   await product.deleteOne();
 }
 
-module.exports = { createProduct, listProducts, getProductById, updateProduct, deleteProduct };
+module.exports = { createProduct, listProducts, getProductById, updateProduct, deleteProduct, getSearchWords };

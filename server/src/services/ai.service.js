@@ -354,4 +354,11 @@ async function askShoppingAssistant(question, user, hasAuthHeader) {
   }
 }
 
-module.exports = { generateProductDescription, getReviewSummary, askShoppingAssistant };
+module.exports = {
+  generateProductDescription,
+  getReviewSummary,
+  askShoppingAssistant,
+  isOrderQuestion,
+  parsePriceLimit,
+  getBatteryMah,
+};
