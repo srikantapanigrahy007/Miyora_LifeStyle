@@ -45,6 +45,8 @@ The assistant chat also answers **order status questions** such as "where is my 
 
 Gemini's free plan has a request limit. When it is reached, the assistant falls back to a plain list of matching products.
 
+On Gemini's free tier, Google may use requests to improve its products, so shoppers should not type personal details into the assistant.
+
 ## Tech stack
 
 - **Frontend:** React 19, Vite, Tailwind CSS 4, React Router, TanStack Query, Zustand, Axios, Recharts (admin panel)
