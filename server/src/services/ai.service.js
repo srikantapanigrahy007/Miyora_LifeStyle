@@ -185,6 +185,19 @@ async function findNamedProducts(question, priceLimit, phonesOnly) {
   return fullProducts.sort((a, b) => ids.indexOf(String(a._id)) - ids.indexOf(String(b._id)));
 }
 
+function getBatteryMah(product) {
+  const battery = product.specifications.find(({ key }) => key.toLowerCase() === 'battery');
+  const match = battery?.value.match(/(\d[\d,]*)\s*mah/i);
+  return match ? Number(match[1].replace(/,/g, '')) : 0;
+}
+
+function sortPhones(phones, question) {
+  if (/\bbattery\b/i.test(question)) return phones.sort((a, b) => getBatteryMah(b) - getBatteryMah(a));
+  if (/\b(cheapest|lowest price)\b/i.test(question)) return phones.sort((a, b) => a.price - b.price);
+  if (/\b(most expensive|costliest)\b/i.test(question)) return phones.sort((a, b) => b.price - a.price);
+  return phones;
+}
+
 async function findProductsForQuestion(question) {
   const priceLimit = parsePriceLimit(question);
   const keywords = extractKeywords(question);
@@ -209,12 +222,13 @@ async function findProductsForQuestion(question) {
 
   const products = await Product.find(filter)
     .sort({ rating: -1, createdAt: -1 })
-    .limit(30)
+    .limit(phonesOnly ? 0 : 30)
     .populate('brand', 'name isActive')
     .populate('category', 'name isActive');
 
   const namedIds = new Set(namedProducts.map((product) => String(product._id)));
   const otherProducts = products.filter((product) => isProductActive(product) && !namedIds.has(String(product._id)));
+  if (phonesOnly) sortPhones(otherProducts, question);
   return [...namedProducts, ...otherProducts].slice(0, MAX_ASSISTANT_PRODUCTS);
 }
 
