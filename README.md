@@ -1,144 +1,136 @@
 # Miyora Lifestyle
 
-**Everything That Fits Your Life.**
+Miyora Lifestyle is a full-stack, multi-vendor e-commerce platform built with the MERN stack. Shoppers buy fashion, electronics, home, beauty and fitness products from several sellers in one store. It has one Express API and three React apps: a storefront, a seller panel and an admin panel.
 
-A multi-vendor, multi-category lifestyle e-commerce platform built with the MERN stack. It has one Express API and three separate React apps: a customer storefront, a seller panel and an admin panel.
+## Live links
 
-## Live demo
+- **Storefront:** https://miyora-lifestyle.vercel.app
+- **Admin panel:** https://miyora-admin.vercel.app
+- **Seller panel:** https://miyora-seller.vercel.app
 
-| App | URL |
-|---|---|
-| Customer storefront | https://miyora-lifestyle.vercel.app |
-| Seller panel | https://miyora-seller.vercel.app |
-| Admin panel | https://miyora-admin.vercel.app |
-| API (Render) | https://miyora-lifestyle.onrender.com |
-
-Payments run in Razorpay **test mode**, so no real money is charged. The free Render backend sleeps when idle, so the first request can take up to a minute.
+The backend runs on Render's free plan and sleeps when idle, so the first request can be slow (up to about a minute). Payments use Razorpay test mode, so no real money is charged.
 
 ## Features
 
-### Customer storefront (`client/`)
-- Browse by category and brand, search, filters and product pages with variants
-- Email/password and Google sign-in, staying signed in on up to 5 devices
+**Shoppers**
+- Browse by category and brand, with filters and sorting
+- Search by product name, tag, brand or category
+- Email and password login, or Google sign-in
 - Cart, wishlist, saved addresses and Razorpay checkout
-- Order tracking with per-item status set by each seller
-- Cancel a paid order before anything is packed, with an automatic full refund
-- Confirm delivery, then request a return within 7 days
-- Printable order invoice ("Print / Save as PDF")
+- Order tracking, cancellation with refund, returns within 7 days and a printable invoice
 - Reviews and ratings for purchased products
-- AI summary of reviews on products with 3 or more approved reviews
-- AI shopping assistant chat that only recommends products from the store
 
-### Seller panel (`seller-panel/`)
-- Seller registration with admin approval (email or Google)
-- Product and variant management, and stock levels
-- "Generate description" button that drafts product copy with AI for the seller to edit
-- Orders containing the seller's items, with forward-only item status (packed, shipped, delivered)
-- Reviews on the seller's products and a sales dashboard
+**Sellers**
+- Register as a seller, with admin approval
+- Manage products, variants and stock
+- Update the status of their own items in each order
+- Sales dashboard and product reviews
 
-### Admin panel (`admin-panel/`)
-- Dashboard with revenue and order statistics
-- Users, sellers and seller applications
-- Categories, brands, products and inventory with a low-stock filter
-- Orders with forward-only status updates and filters for returns
-- Payment review tools: "Retry stock" and "Refund and cancel"
-- Return approval, marking a return received (which refunds and restocks), and refund retry or status check
-- Review moderation
+**Admins**
+- Dashboard with revenue, order, user and stock figures
+- Manage users, sellers and seller applications
+- Manage categories, brands, products and inventory
+- Handle orders, refunds and returns
+- Moderate reviews
 
-### Backend (`server/`)
-- REST API at `/api/v1` with JWT access tokens and rotating httpOnly refresh cookies
-- Role-based access for customers, sellers and admins
-- Razorpay payments, refunds and a signature-verified webhook (`/api/v1/webhooks/razorpay`)
-- Stock is deducted once per item even when payment confirmations arrive at the same time
-- Gemini API calls for the AI features, with rate limiting and friendly fallbacks
-- Input validation with Zod, Helmet, CORS allowlist, request sanitising and rate limits
+## AI features
+
+These use the Google Gemini API, called only from the backend.
+
+- **Shopping assistant:** answers product questions and compares products using only the store's own data.
+- **Review summary:** sums up customer reviews for products with at least 3 approved reviews.
+- **Product description generator:** drafts a description that the seller can edit before saving.
+
+The assistant chat also answers **order status questions** such as "where is my order". These use rule-based routing, not AI: the server recognises the question and reads the logged-in user's own orders from the database. Nothing is sent to Gemini.
+
+Gemini's free plan has a request limit. When it is reached, the assistant falls back to a plain list of matching products.
 
 ## Tech stack
 
-- **Frontend:** React 19, Vite, Tailwind CSS 4, TanStack Query, Zustand, Axios, React Router
-- **Backend:** Node.js, Express 5, MongoDB with Mongoose, Zod, JSON Web Tokens
-- **Services:** Razorpay (test mode), Google OAuth, Google Gemini API (free tier)
+- **Frontend:** React 19, Vite, Tailwind CSS 4, React Router, TanStack Query, Zustand, Axios, Recharts (admin panel)
+- **Backend:** Node.js, Express 5, MongoDB with Mongoose, Zod, JWT
+- **Services:** Razorpay (test mode), Google OAuth, Google Gemini API
+- **Security:** rotating refresh tokens in httpOnly cookies, role-based access, rate limiting, Helmet, signature-verified payment webhook
 - **Hosting:** Vercel (frontends), Render (API), MongoDB Atlas (database)
 
-## Project structure
+## Run locally
 
-```text
-miyora-lifestyle/
-├── server/         Express API (port 5000)
-├── client/         Customer storefront (port 5173)
-├── admin-panel/    Admin panel (port 5174)
-└── seller-panel/   Seller panel (port 5175)
+You need Node.js 20.19 or newer and a MongoDB database.
+
+1. Copy `.env.example` to `.env` in `server`, `client`, `admin-panel` and `seller-panel`, then fill in your own values.
+2. In each of the four folders, in its own terminal, run:
+
+```bash
+npm install
+npm run dev
 ```
 
-## Running locally
+| App | Folder | Local address |
+|---|---|---|
+| API | `server` | http://localhost:5000 |
+| Storefront | `client` | http://localhost:5173 |
+| Admin panel | `admin-panel` | http://localhost:5174 |
+| Seller panel | `seller-panel` | http://localhost:5175 |
 
-You need Node.js 20.19 or newer and a MongoDB database (local MongoDB or a free MongoDB Atlas cluster).
+To load sample data, run `npm run seed` in `server`. It writes to the database in `MONGODB_URI`, so use a development database only.
 
-### 1. Backend
+### Environment variables
+
+**`server` (required)**
+- `MONGODB_URI`, `JWT_SECRET`, `JWT_REFRESH_SECRET`
+
+**`server` (optional, or needed only for that feature)**
+- General: `NODE_ENV`, `PORT`, `CUSTOMER_URL`, `SELLER_URL`, `ADMIN_URL`, `SERVER_URL`, `TRUST_PROXY_HOPS`, `JWT_ACCESS_EXPIRY`, `JWT_REFRESH_EXPIRY`
+- Google sign-in: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALLBACK_URL`, `GOOGLE_SELLER_CALLBACK_URL`
+- Payments: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`
+- AI features: `GEMINI_API_KEY`, `GEMINI_MODEL`
+- Sample data: `SEED_ADMIN_PASSWORD`, `SEED_SELLER_FASHION_PASSWORD`, `SEED_SELLER_ELECTRONICS_PASSWORD`, `SEED_CUSTOMER_PASSWORD`
+
+**Frontends**
+- `client`: `VITE_API_BASE_URL`, `VITE_SELLER_URL`
+- `admin-panel`: `VITE_API_BASE_URL`, `VITE_CUSTOMER_URL`, `VITE_SELLER_URL`
+- `seller-panel`: `VITE_API_BASE_URL`, `VITE_CUSTOMER_URL`, `VITE_ADMIN_URL`
+
+For hosting steps, see [DEPLOYMENT.md](DEPLOYMENT.md).
+
+## Tests
 
 ```bash
 cd server
 npm install
-cp .env.example .env
-npm run seed
-npm run dev
+npm test
 ```
 
-Fill in `.env` before running. `npm run seed` is optional and loads sample categories, brands, products and users; it needs the `SEED_*` password variables. Check that the API is up at `http://localhost:5000/health`.
+There are 22 tests, using Node's built-in test runner. They run offline and need no database, API keys or `.env` file. They cover:
 
-Other script: `npm run reset-passwords` resets the seeded accounts to the `SEED_*` passwords.
+- Order privacy: shoppers can only look up their own orders
+- Login checks for order questions
+- Telling order questions apart from product questions
+- Reading price limits such as "under 1.5 lakh"
+- Search word handling, such as "smart phone" and "laptops"
+- Reading battery capacity from product specifications
 
-### 2. Frontends
+## Known limitations
 
-Run each app in its own terminal:
-
-```bash
-cd client
-npm install
-cp .env.example .env
-npm run dev
-```
-
-Repeat for `admin-panel` and `seller-panel`. The backend must be running for any app to load data.
-
-## Environment variables
-
-Copy each `.env.example` to `.env` and fill in your own values. Never commit `.env` files.
-
-### `server/.env`
-
-| Variable | Purpose |
-|---|---|
-| `NODE_ENV`, `PORT` | Environment and API port |
-| `CUSTOMER_URL`, `SELLER_URL`, `ADMIN_URL` | Frontend URLs for CORS and redirects |
-| `SERVER_URL` | Public URL of the API |
-| `MONGODB_URI` | MongoDB connection string |
-| `JWT_SECRET`, `JWT_ACCESS_EXPIRY` | Access token signing secret and lifetime |
-| `JWT_REFRESH_SECRET`, `JWT_REFRESH_EXPIRY` | Refresh token signing secret and lifetime |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth credentials |
-| `GOOGLE_CALLBACK_URL` | Google callback for the storefront |
-| `GOOGLE_SELLER_CALLBACK_URL` | Google callback for the seller panel (optional locally) |
-| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | Razorpay test mode keys |
-| `RAZORPAY_WEBHOOK_SECRET` | Secret for verifying Razorpay webhooks |
-| `TRUST_PROXY_HOPS` | Proxy hops in front of the API (2 when behind the Vercel rewrite) |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | Gemini API key and model for the AI features |
-| `SEED_ADMIN_PASSWORD`, `SEED_SELLER_FASHION_PASSWORD`, `SEED_SELLER_ELECTRONICS_PASSWORD`, `SEED_CUSTOMER_PASSWORD` | Passwords for seeded accounts |
-
-### Frontend `.env` files
-
-| App | Variables |
-|---|---|
-| `client` | `VITE_API_BASE_URL`, `VITE_SELLER_URL` |
-| `admin-panel` | `VITE_API_BASE_URL`, `VITE_CUSTOMER_URL`, `VITE_SELLER_URL` |
-| `seller-panel` | `VITE_API_BASE_URL`, `VITE_CUSTOMER_URL`, `VITE_ADMIN_URL` |
-
-On Vercel, leave `VITE_API_BASE_URL` unset (or set it to `/api/v1`) so requests go through the `/api` rewrite in each app's `vercel.json`.
-
-## Deployment
-
-See [DEPLOYMENT.md](DEPLOYMENT.md) for step-by-step Render, Vercel, Google OAuth and Razorpay setup.
-
-## Notes
-
+- The first request is slow when the free backend has been idle.
+- AI answers depend on Gemini's free request limit.
+- The assistant treats each question separately and does not remember earlier messages.
+- The assistant shows the overall order status, which can be behind the status a seller sets on an item. The order page shows both.
+- Product images are added by URL; there is no file upload.
+- There are no email features, such as email verification or password reset.
 - The invoice is a simple order invoice, not a GST tax invoice.
-- The AI features send product details, review text and shopper questions to Gemini, without account details. Users should not type personal information into the shopping assistant. The Gemini free tier has rate limits and Google may use free-tier requests to improve its products.
+- Automated tests cover only part of the server. There are no frontend tests yet.
+
+## Screenshots
+
+| Storefront | Products |
+|---|---|
+| ![Storefront home page](docs/screenshots/storefront-home.png) | ![Products on the storefront](docs/screenshots/product-page.png) |
+
+| Shopping assistant | Order details |
+|---|---|
+| ![Shopping assistant](docs/screenshots/shopping-assistant.png) | ![Order details](docs/screenshots/order-details.png) |
+
+| Seller panel | Admin panel |
+|---|---|
+| ![Seller dashboard](docs/screenshots/seller-dashboard.png) | ![Admin dashboard](docs/screenshots/admin-dashboard.png) |
